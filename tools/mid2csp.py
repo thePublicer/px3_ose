@@ -205,10 +205,336 @@ class StreamEncoder:
         return bytes(self.buf)
 
 
-def pack_csp_song(streams: List[bytes]) -> bytes:
+def _tokenize_stream(stream: bytes) -> List[Tuple[str, bytes]]:
+    """Split a flat soundsys.s stream into atomic ('TOK'|'BARRIER', bytes) items."""
+    out: List[Tuple[str, bytes]] = []
+    i = 0
+    n = len(stream)
+    while i < n:
+        op = stream[i]
+        if op < 0xC0 or (0xC0 <= op <= 0xCF):
+            out.append(("TOK", stream[i:i + 1]))
+            i += 1
+        elif op in (0xD0, 0xD1, 0xD4, 0xD5) or (0xD8 <= op <= 0xFB):
+            out.append(("TOK", stream[i:i + 2]))
+            i += 2
+        elif op in (0xD2, 0xD6):
+            out.append(("TOK", stream[i:i + 3]))
+            i += 3
+        elif op in (0xFE, 0xFF):
+            out.append(("BARRIER", stream[i:i + 1]))
+            i += 1
+        else:
+            raise ValueError(f"Unexpected pre-packed opcode 0x{op:02X} at offset {i}")
+    return out
+
+
+def _expand_packed_stream(song: bytes, start_ptr: int) -> bytes:
+    """Symbolically expand a single packed stream (resolving $D3/$FD/$D7/$FC) for lossless verification."""
+    out = bytearray()
+    si = start_ptr
+    ret = 0
+    refprev = 0
+    steps = 0
+    limit = 2_000_000
+    while si < len(song):
+        steps += 1
+        if steps > limit:
+            raise RuntimeError("Infinite loop detected while verifying packed stream")
+        op = song[si]
+        si += 1
+        if op < 0xC0 or (0xC0 <= op <= 0xCF):
+            out.append(op)
+        elif op in (0xD0, 0xD1, 0xD4, 0xD5) or (0xD8 <= op <= 0xFB):
+            out.append(op)
+            out.append(song[si])
+            si += 1
+        elif op in (0xD2, 0xD6):
+            out.append(op)
+            out.extend(song[si:si + 2])
+            si += 2
+        elif op == 0xD3:
+            off = song[si]
+            si += 1
+            if ret != 0:
+                raise RuntimeError("Illegal nested $D3 call")
+            ret = si
+            si = si - 2 - off
+            refprev = si
+        elif op == 0xFD:
+            target = struct.unpack_from("<H", song, si)[0]
+            si += 2
+            if ret != 0:
+                raise RuntimeError("Illegal nested $FD call")
+            ret = si
+            si = target
+            refprev = si
+        elif op == 0xD7:
+            if ret != 0:
+                raise RuntimeError("Illegal nested $D7 call")
+            ret = si
+            si = refprev
+        elif op == 0xFC:
+            if ret != 0:
+                si = ret
+                ret = 0
+        elif op == 0xFE:
+            if ret != 0:
+                raise RuntimeError("Illegal $FE inside pattern call")
+            out.append(op)
+        elif op == 0xFF:
+            if ret != 0:
+                raise RuntimeError("Illegal $FF inside pattern call")
+            out.append(op)
+            break
+        else:
+            raise RuntimeError(f"Unknown opcode 0x{op:02X}")
+    return bytes(out)
+
+
+def compress_streams_lz(streams: List[bytes]) -> bytes:
+    """Losslessly compress streams using soundsys.s native $D3/$FD/$D7/$FC pattern references.
+
+    Runs 3 passes largest-first (min match 32 B -> 12 B -> 4 B) so long repeating bars and
+    choruses are captured whole before shorter motifs. Guarantees 1-level call depth,
+    loop-safe $D7 emission, and verifies 100% byte-for-byte expansion equivalence.
+    """
+    n_streams = len(streams)
+    header_size = 2 + 2 * n_streams
+
+    # Each item is a mutable list with a stable unique ID:
+    #   ["TOK", uid, bytes, end_ret_bool, locked_bool]
+    #   ["BARRIER", uid, bytes]
+    #   ["CALL", uid, target_uid]
+    next_uid = 0
+    items: List[List[list]] = []
+    for raw_stream in streams:
+        st_items = []
+        for kind, payload in _tokenize_stream(raw_stream):
+            if kind == "BARRIER":
+                st_items.append(["BARRIER", next_uid, payload])
+            else:
+                st_items.append(["TOK", next_uid, payload, False, False])
+            next_uid += 1
+        items.append(st_items)
+
+    # Track UIDs that serve as subroutine targets (cannot be replaced by a CALL in later passes)
+    target_uids: set[int] = set()
+
+    for min_bytes in (32, 12, 4):
+        new_items: List[List[list]] = [[] for _ in range(n_streams)]
+        pair_index: Dict[Tuple[bytes, bytes], List[Tuple[int, int]]] = {}
+        approx_pos: List[List[int]] = [[] for _ in range(n_streams)]
+        cur_approx = header_size
+
+        for cur_s in range(n_streams):
+            src = items[cur_s]
+            n_src = len(src)
+            pos = 0
+            last_call_uid: Optional[int] = None
+
+            while pos < n_src:
+                cur_it = src[pos]
+                if cur_it[0] != "TOK":
+                    approx_pos[cur_s].append(cur_approx)
+                    new_items[cur_s].append(cur_it)
+                    if cur_it[0] == "BARRIER":
+                        cur_approx += len(cur_it[2])
+                        last_call_uid = None
+                    else:
+                        cur_approx += 2
+                        last_call_uid = cur_it[2]
+                    pos += 1
+                    continue
+
+                # Only attempt to replace a span starting at pos if pos is NOT part of an
+                # already-defined subroutine (target, locked interior, or $FC terminator).
+                can_replace_here = (
+                    cur_it[1] not in target_uids and not cur_it[3] and not cur_it[4]
+                )
+                best_saving = 0
+                best_match: Optional[Tuple[int, int, int]] = None  # (ts, s_idx, m_len)
+
+                if (
+                    can_replace_here
+                    and pos + 1 < n_src
+                    and src[pos + 1][0] == "TOK"
+                    and src[pos + 1][1] not in target_uids
+                    and not src[pos + 1][3]
+                    and not src[pos + 1][4]
+                ):
+                    key = (cur_it[2], src[pos + 1][2])
+                    cands = pair_index.get(key)
+                    if cands:
+                        # Check both earliest (long unfragmented definitions) and most recent ($D3)
+                        if len(cands) <= 128:
+                            probe = cands
+                        else:
+                            probe = cands[:64] + cands[-64:]
+                        for ts, s_idx in probe:
+                            t_items = new_items[ts]
+                            t_len = len(t_items)
+                            matched_bytes = 0
+                            k = 0
+                            while pos + k < n_src and s_idx + k < t_len:
+                                s_it = src[pos + k]
+                                if (
+                                    s_it[0] != "TOK"
+                                    or s_it[1] in target_uids
+                                    or s_it[3]
+                                    or s_it[4]
+                                ):
+                                    break
+                                t_it = t_items[s_idx + k]
+                                if t_it[0] != "TOK" or t_it[2] != s_it[2]:
+                                    break
+                                matched_bytes += len(t_it[2])
+                                if k >= 1 and matched_bytes >= min_bytes and not t_it[4]:
+                                    ret_cost = 0 if t_it[3] else 1
+                                    t_uid = t_items[s_idx][1]
+                                    if last_call_uid == t_uid:
+                                        call_cost = 1
+                                    elif (cur_approx - approx_pos[ts][s_idx]) <= 245:
+                                        call_cost = 2
+                                    else:
+                                        call_cost = 3
+                                    saving = matched_bytes - (call_cost + ret_cost)
+                                    if saving > best_saving:
+                                        best_saving = saving
+                                        best_match = (ts, s_idx, k + 1)
+                                if t_it[3]:  # cannot cross an existing $FC terminator
+                                    break
+                                k += 1
+
+                if best_match is not None:
+                    ts, s_idx, m_len = best_match
+                    t_items = new_items[ts]
+                    t_uid = t_items[s_idx][1]
+                    target_uids.add(t_uid)
+                    for j in range(s_idx, s_idx + m_len - 1):
+                        t_items[j][4] = True  # lock interior
+                    t_items[s_idx + m_len - 1][3] = True  # mark $FC end
+                    approx_pos[cur_s].append(cur_approx)
+                    new_items[cur_s].append(["CALL", next_uid, t_uid])
+                    next_uid += 1
+                    cur_approx += 2
+                    last_call_uid = t_uid
+                    pos += m_len
+                else:
+                    cur_idx = len(new_items[cur_s])
+                    approx_pos[cur_s].append(cur_approx)
+                    new_items[cur_s].append(cur_it)
+                    cur_approx += len(cur_it[2]) + (1 if cur_it[3] else 0)
+                    if cur_idx > 0:
+                        prev_it = new_items[cur_s][cur_idx - 1]
+                        if prev_it[0] == "TOK" and not prev_it[3]:
+                            pair_index.setdefault((prev_it[2], cur_it[2]), []).append(
+                                (cur_s, cur_idx - 1)
+                            )
+                    pos += 1
+
+        items = new_items
+
+    # Pass 2: Converge exact byte offsets so $D7 (1B) / $D3 (2B) / $FD (3B) are exact
+    call_sizes: List[Dict[int, int]] = [{} for _ in range(n_streams)]
+    for s in range(n_streams):
+        last_uid: Optional[int] = None
+        for idx, it in enumerate(items[s]):
+            if it[0] == "BARRIER":
+                last_uid = None
+            elif it[0] == "CALL":
+                t_uid = it[2]
+                call_sizes[s][idx] = 1 if t_uid == last_uid else 3
+                last_uid = t_uid
+
+    uid_offsets: Dict[int, int] = {}
+    stream_starts: List[int] = [0] * n_streams
+    for _ in range(12):
+        off = header_size
+        uid_offsets.clear()
+        for s in range(n_streams):
+            stream_starts[s] = off
+            for idx, it in enumerate(items[s]):
+                uid_offsets[it[1]] = off
+                if it[0] == "TOK":
+                    off += len(it[2]) + (1 if it[3] else 0)
+                elif it[0] == "BARRIER":
+                    off += len(it[2])
+                else:
+                    off += call_sizes[s][idx]
+
+        changed = False
+        for s in range(n_streams):
+            last_uid = None
+            for idx, it in enumerate(items[s]):
+                if it[0] == "BARRIER":
+                    last_uid = None
+                elif it[0] == "CALL":
+                    t_uid = it[2]
+                    t_off = uid_offsets[t_uid]
+                    c_off = uid_offsets[it[1]]
+                    if t_uid == last_uid:
+                        new_sz = 1
+                    elif 1 <= (c_off - t_off) <= 255:
+                        new_sz = 2
+                    else:
+                        new_sz = 3
+                    if new_sz != call_sizes[s][idx]:
+                        call_sizes[s][idx] = new_sz
+                        changed = True
+                    last_uid = t_uid
+        if not changed:
+            break
+
+    # Emit final binary song with exact pointers
+    out = bytearray([DEVICE_MINDSET_CSP, n_streams])
+    for s in range(n_streams):
+        out.extend(struct.pack("<H", stream_starts[s]))
+
+    for s in range(n_streams):
+        for idx, it in enumerate(items[s]):
+            if it[0] == "TOK":
+                out.extend(it[2])
+                if it[3]:
+                    out.append(0xFC)
+            elif it[0] == "BARRIER":
+                out.extend(it[2])
+            else:
+                t_off = uid_offsets[it[2]]
+                c_off = len(out)
+                sz = call_sizes[s][idx]
+                if sz == 1:
+                    out.append(0xD7)
+                elif sz == 2:
+                    dist = c_off - t_off
+                    assert 1 <= dist <= 255
+                    out.extend((0xD3, dist))
+                else:
+                    out.extend(struct.pack("<BH", 0xFD, t_off))
+
+    packed = bytes(out)
+
+    # Strict round-trip verification: every stream must expand identically to input
+    for s in range(n_streams):
+        ptr = struct.unpack_from("<H", packed, 2 + 2 * s)[0]
+        expanded = _expand_packed_stream(packed, ptr)
+        if expanded != streams[s]:
+            raise RuntimeError(
+                f"Internal LZ pack verification failed on stream {s}: "
+                f"expanded {len(expanded)} B != raw {len(streams[s])} B"
+            )
+    return packed
+
+
+def pack_csp_song(streams: List[bytes], compress: bool = True) -> bytes:
     """Pack 1..6 encoded streams into a DEVICE_MINDSET_CSP (4) binary song."""
     if not (1 <= len(streams) <= 6):
         raise ValueError(f"Expected 1..6 streams, got {len(streams)}")
+    if compress:
+        packed = compress_streams_lz(streams)
+        flat_size = 2 + 2 * len(streams) + sum(len(s) for s in streams)
+        if len(packed) < flat_size:
+            return packed
     header_size = 2 + 2 * len(streams)
     out = bytearray([DEVICE_MINDSET_CSP, len(streams)])
     offset = header_size
@@ -350,6 +676,8 @@ def convert_midi_to_csp(
     lpf_fold_hz: float = 2400.0,
     vibrato: bool = True,
     max_seconds: float = 0.0,
+    num_streams: int = 6,
+    compress: bool = True,
 ) -> Tuple[bytes, dict]:
     division, events = parse_midi(midi_bytes)
     if not events:
@@ -495,14 +823,16 @@ def convert_midi_to_csp(
             else:
                 encs[idx].emit_frame(0, 0, vr)
 
-    streams = [e.finish(loop=True) for e in encs]
-    packed = pack_csp_song(streams)
+    streams = [e.finish(loop=True) for e in encs[:num_streams]]
+    flat_bytes = 2 + 2 * len(streams) + sum(len(s) for s in streams)
+    packed = pack_csp_song(streams, compress=compress)
     info = {
         "source": "MIDI",
         "frames": total_frames,
         "duration_sec": total_frames / TICK_HZ,
         "streams": len(streams),
-        "voices_used": sorted(voices_used),
+        "voices_used": sorted(v for v in voices_used if v <= num_streams),
+        "flat_bytes": flat_bytes,
         "size_bytes": len(packed),
     }
     return packed, info
@@ -634,6 +964,8 @@ def convert_tandy_to_csp(
     raw_bytes: bytes,
     lpf_fold_hz: float = 2400.0,
     vibrato: bool = True,
+    num_streams: int = 6,
+    compress: bool = True,
 ) -> Tuple[bytes, dict]:
     data, was_zx7 = maybe_decompress_zx7(raw_bytes)
     frames = decode_tandy_bin(data)
@@ -702,14 +1034,16 @@ def convert_tandy_to_csp(
                 hz *= 1.003
             encs[st_idx].emit_frame(vol, hz_to_mode2(hz, lpf_fold_hz=lpf_fold_hz))
 
-    streams = [e.finish(loop=True) for e in encs]
-    packed = pack_csp_song(streams)
+    streams = [e.finish(loop=True) for e in encs[:num_streams]]
+    flat_bytes = 2 + 2 * len(streams) + sum(len(s) for s in streams)
+    packed = pack_csp_song(streams, compress=compress)
     info = {
         "source": "TANDY_ZX7" if was_zx7 else "TANDY",
         "frames": len(frames),
         "duration_sec": len(frames) / TICK_HZ,
         "streams": len(streams),
-        "voices_used": [1, 2, 3, 4, 5, 6],
+        "voices_used": list(range(1, num_streams + 1)),
+        "flat_bytes": flat_bytes,
         "size_bytes": len(packed),
     }
     return packed, info
@@ -719,7 +1053,7 @@ def convert_tandy_to_csp(
 # Built-in 6-Voice Native Mindset CSP Showcase Demo Generator (--demo)
 # ---------------------------------------------------------------------------
 
-def generate_demo_csp() -> Tuple[bytes, dict]:
+def generate_demo_csp(num_streams: int = 6, compress: bool = True) -> Tuple[bytes, dict]:
     """Generate a 6-voice sci-fi chiptune showcase exercising all Mindset CSP features:
       - Stream 1 (OB V1): Lead melody with subtle hardware FM vibrato
       - Stream 2 (OB V2): Arpeggiated chords
@@ -821,15 +1155,17 @@ def generate_demo_csp() -> Tuple[bytes, dict]:
             # Stream 6: Stereo pad
             encs[5].emit_frame(8, hz_to_mode2(midi_note_to_hz(pad)))
 
-    streams = [e.finish(loop=True) for e in encs]
-    packed = pack_csp_song(streams)
+    streams = [e.finish(loop=True) for e in encs[:num_streams]]
+    flat_bytes = 2 + 2 * len(streams) + sum(len(s) for s in streams)
+    packed = pack_csp_song(streams, compress=compress)
     total_frames = total_steps * step_frames
     info = {
         "source": "DEMO",
         "frames": total_frames,
         "duration_sec": total_frames / TICK_HZ,
         "streams": len(streams),
-        "voices_used": [1, 2, 3, 4, 5, 6],
+        "voices_used": list(range(1, num_streams + 1)),
+        "flat_bytes": flat_bytes,
         "size_bytes": len(packed),
     }
     return packed, info
@@ -844,6 +1180,14 @@ def main() -> int:
     ap.add_argument("--demo", action="store_true", help="Generate built-in 6-voice Mindset CSP showcase song")
     ap.add_argument("--zx7", action="store_true", help="Compress output with z88dk-zx7 for direct use in px3_ose")
     ap.add_argument("--no-vibrato", action="store_true", help="Disable subtle hardware FM vibrato on Voice 1")
+    ap.add_argument("--no-pack", action="store_true", help="Disable native soundsys.s $D3/$FD/$D7/$FC pattern compression")
+    ap.add_argument(
+        "--streams",
+        type=int,
+        choices=(4, 6),
+        default=6,
+        help="Number of CSP streams: 6 (full Stereo, default) or 4 (compact 3 tones + percussion)",
+    )
     ap.add_argument(
         "--lpf-fold",
         type=float,
@@ -854,7 +1198,7 @@ def main() -> int:
     args = ap.parse_args()
 
     if args.demo:
-        packed, info = generate_demo_csp()
+        packed, info = generate_demo_csp(num_streams=args.streams, compress=not args.no_pack)
     else:
         if not args.input:
             ap.error("Provide an input .mid or T_*.BIN file, or pass --demo")
@@ -866,17 +1210,22 @@ def main() -> int:
                 lpf_fold_hz=args.lpf_fold,
                 vibrato=not args.no_vibrato,
                 max_seconds=args.max_sec,
+                num_streams=args.streams,
+                compress=not args.no_pack,
             )
         else:
             packed, info = convert_tandy_to_csp(
                 raw,
                 lpf_fold_hz=args.lpf_fold,
                 vibrato=not args.no_vibrato,
+                num_streams=args.streams,
+                compress=not args.no_pack,
             )
 
     if len(packed) > MAX_SONG_BYTES:
         print(
-            f"WARNING: Uncompressed size {len(packed)} bytes exceeds px3_ose ssy_mus_data_size ({MAX_SONG_BYTES} bytes)!",
+            f"WARNING: Uncompressed size {len(packed)} bytes exceeds px3_ose ssy_mus_data_size ({MAX_SONG_BYTES} bytes)! "
+            f"Try --streams 4 or --max-sec to fit within 32 KiB.",
             file=sys.stderr,
         )
 
@@ -885,12 +1234,18 @@ def main() -> int:
     with open(args.output, "wb") as f:
         f.write(out_bytes)
 
-    zx7_note = f" (ZX7: {len(out_bytes)} B)" if args.zx7 else ""
+    zx7_note = f", ZX7={len(out_bytes)} B" if args.zx7 else ""
+    pack_note = (
+        f"packed={info['size_bytes']} B (flat={info['flat_bytes']} B, "
+        f"-{100.0 * (1.0 - info['size_bytes'] / max(1, info['flat_bytes'])):.1f}%)"
+        if info["size_bytes"] < info["flat_bytes"]
+        else f"raw={info['size_bytes']} B"
+    )
     print(
         f"[mid2csp] {info['source']} -> {args.output}: "
         f"{info['frames']} frames ({info['duration_sec']:.2f}s @ {TICK_HZ:.2f} Hz), "
         f"{info['streams']} streams, voices={info['voices_used']}, "
-        f"raw={info['size_bytes']} B{zx7_note}"
+        f"{pack_note}{zx7_note}"
     )
     return 0
 
