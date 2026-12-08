@@ -10,12 +10,13 @@ Why *.MND?
   Pre-packing full-res 320x200x16 (EGA-depth 4bpp) assets to 32 KiB linear *.MND:
     - MENU.MND / SCREEN1.MND : 32,000 bytes (320x200 linear 4bpp, high nibble = left px)
     - TILE1..3.MND           : 32,768 bytes (256 tiles x 16x16 linear 4bpp, transparency filled)
-  cuts total game RAM to ~191 KiB (~65 KiB free for Mindset MS-DOS 2.x), loads
+  cuts total game RAM to ~190 KiB (~66 KiB free for Mindset MS-DOS 2.x), loads
   tiles directly into TILESEG with zero runtime conversion, and halves disk size.
 
 Uses px3_ose's exact VGA_TO_IRGB_LUT (and optional --dither via VGA_TO_ETGA_LUT)
 from src/video/palsluts.s and fill_transparent_pixels from src/video/ega.s.
-Zero external Python dependencies (uses z88dk-dzx7/z88dk-zx7 for ZX7 I/O).
+Includes a built-in pure-Python ZX7 decompressor (zero external deps for reading;
+uses z88dk-zx7 only when --zx7 output compression is requested).
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Tuple
+from typing import Optional, Tuple
 
 # Exact VGA_TO_IRGB_LUT from src/video/palsluts.s (high nibble = best 4-bit IRGB match)
 VGA_TO_IRGB_LUT = [
@@ -72,25 +73,141 @@ SCREEN_VGA_BYTES = 64000
 TILES_VGA_BYTES = 65536
 
 
-def maybe_decompress_zx7(data: bytes) -> Tuple[bytes, bool]:
-    if len(data) in (SCREEN_VGA_BYTES, TILES_VGA_BYTES):
-        return data, False
-    dzx7 = shutil.which("z88dk-dzx7")
-    if not dzx7:
-        raise RuntimeError(
-            f"Input length {len(data)} is not raw 64000/65536 bytes and z88dk-dzx7 is not in PATH"
-        )
-    with tempfile.TemporaryDirectory() as td:
-        inp = os.path.join(td, "in.zx7")
-        out = os.path.join(td, "out.bin")
-        with open(inp, "wb") as f:
-            f.write(data)
-        res = subprocess.run([dzx7, "-f", inp, out], capture_output=True, text=True)
-        if res.returncode != 0 or not os.path.exists(out):
-            raise RuntimeError(f"z88dk-dzx7 failed: {res.stderr.strip()}")
-        with open(out, "rb") as f:
-            raw = f.read()
-    return raw, True
+def dzx7_decompress(src: bytes, max_out: int = 131072) -> bytes:
+    """Pure-Python Einar Saukas ZX7 decompressor matching src/3rdparty/zx7_8086.s."""
+    if not src:
+        raise ValueError("Empty input")
+    out = bytearray()
+    pos = 0
+    n = len(src)
+    bit_mask = 0
+    bit_val = 0
+
+    def read_byte() -> int:
+        nonlocal pos
+        if pos >= n:
+            raise ValueError("Unexpected EOF in ZX7 stream")
+        b = src[pos]
+        pos += 1
+        return b
+
+    def read_bit() -> int:
+        nonlocal bit_mask, bit_val
+        bit_mask >>= 1
+        if bit_mask == 0:
+            bit_mask = 0x80
+            bit_val = read_byte()
+        return 1 if (bit_val & bit_mask) else 0
+
+    out.append(read_byte())
+    while True:
+        if read_bit() == 0:
+            out.append(read_byte())
+            if len(out) > max_out:
+                raise ValueError("ZX7 output exceeds maximum expected size")
+            continue
+
+        nbits = 0
+        while read_bit() == 0:
+            nbits += 1
+            if nbits > 16:
+                raise ValueError("Invalid ZX7 Elias gamma length")
+        if nbits == 16:
+            break
+
+        length = 1
+        for _ in range(nbits):
+            length = (length << 1) | read_bit()
+        length += 1
+
+        off_lo = read_byte()
+        if off_lo & 0x80:
+            off_hi = 0
+            for _ in range(4):
+                off_hi = (off_hi << 1) | read_bit()
+            offset = ((off_hi << 7) | (off_lo & 0x7F)) + 128
+        else:
+            offset = off_lo & 0x7F
+        offset += 1
+
+        if offset > len(out):
+            raise ValueError(f"ZX7 back-reference offset {offset} > current output {len(out)}")
+        if len(out) + length > max_out:
+            raise ValueError("ZX7 output exceeds maximum expected size")
+        for _ in range(length):
+            out.append(out[-offset])
+
+    return bytes(out)
+
+
+def infer_kind_from_name(path: str) -> Optional[str]:
+    base = os.path.basename(path).lower()
+    if "tile" in base:
+        return "tileset"
+    if "menu" in base or "screen" in base:
+        return "screen"
+    return None
+
+
+def _is_raw_uncompressed(data: bytes, kind_hint: Optional[str]) -> bool:
+    n = len(data)
+    if n in (SCREEN_VGA_BYTES, SCREEN_VGA_BYTES + 768, SCREEN_VGA_BYTES + 7, TILES_VGA_BYTES, TILES_VGA_BYTES - 1):
+        return True
+    # Uncompressed partial tileset (e.g. 224..256 tiles, multiple of 256 bytes, >= 48 KiB)
+    if kind_hint == "tileset" and 49152 <= n <= TILES_VGA_BYTES and (n % 256 == 0 or n == 65535):
+        return True
+    return False
+
+
+def decode_input_vga(data: bytes, in_path: str) -> Tuple[bytes, str, bool]:
+    """Decode raw or ZX7-compressed *.VGA file into normalized (raw_bytes, 'screen'|'tileset', was_zx7)."""
+    kind_hint = infer_kind_from_name(in_path)
+    was_zx7 = False
+
+    if _is_raw_uncompressed(data, kind_hint):
+        raw = data
+    else:
+        try:
+            raw = dzx7_decompress(data)
+            was_zx7 = True
+        except ValueError as err:
+            hex_head = " ".join(f"{b:02X}" for b in data[:16])
+            raise RuntimeError(
+                f"{in_path} ({len(data)} bytes): not a recognized uncompressed VGA asset and "
+                f"ZX7 decompression failed ({err}).\n"
+                f"  First 16 bytes: {hex_head}\n"
+                f"  Note: px3_ose expects raw or ZX7-compressed 320x200x8bpp *.VGA screens "
+                f"(64000 B) and 256-tile *.VGA tilesets (65535/65536 B), e.g. from DISTRO.720 or assets/."
+            ) from None
+
+    n = len(raw)
+
+    # Determine final kind & normalize exact length
+    if kind_hint == "screen" or (kind_hint is None and n in (SCREEN_VGA_BYTES, SCREEN_VGA_BYTES + 768, SCREEN_VGA_BYTES + 7)):
+        if n == SCREEN_VGA_BYTES + 7 and raw[0] == 0xFD:
+            raw = raw[7:]
+        elif n == SCREEN_VGA_BYTES + 768:
+            raw = raw[:SCREEN_VGA_BYTES]
+        elif n > SCREEN_VGA_BYTES and n <= TILES_VGA_BYTES:
+            raw = raw[:SCREEN_VGA_BYTES]
+        if len(raw) != SCREEN_VGA_BYTES:
+            raise RuntimeError(
+                f"{in_path}: expected 64000-byte VGA screen after decode, got {len(raw)} bytes"
+            )
+        return raw, "screen", was_zx7
+
+    if kind_hint == "tileset" or (kind_hint is None and 49152 <= n <= TILES_VGA_BYTES):
+        if n < 49152 or n > TILES_VGA_BYTES:
+            raise RuntimeError(
+                f"{in_path}: expected 49152..65536-byte VGA tileset after decode, got {n} bytes"
+            )
+        if n < TILES_VGA_BYTES:
+            raw = raw + bytes(TILES_VGA_BYTES - n)
+        return raw, "tileset", was_zx7
+
+    raise RuntimeError(
+        f"{in_path}: unexpected decoded size {n} bytes (expected 64000 B screen or 65535/65536 B tileset)"
+    )
 
 
 def compress_zx7(data: bytes) -> bytes:
@@ -170,17 +287,13 @@ def convert_tiles_vga_to_mnd(raw: bytes, dither: bool = False) -> bytes:
 def convert_file(in_path: str, out_path: str, dither: bool = False, zx7: bool = False) -> None:
     with open(in_path, "rb") as f:
         data = f.read()
-    raw, was_zx7 = maybe_decompress_zx7(data)
-    if len(raw) == SCREEN_VGA_BYTES:
-        kind = "SCREEN (320x200x4bpp)"
+    raw, kind, was_zx7 = decode_input_vga(data, in_path)
+    if kind == "screen":
+        label = "SCREEN (320x200x4bpp)"
         mnd = convert_screen_vga_to_mnd(raw, dither=dither)
-    elif len(raw) == TILES_VGA_BYTES:
-        kind = "TILESET (256x16x16x4bpp)"
-        mnd = convert_tiles_vga_to_mnd(raw, dither=dither)
     else:
-        raise ValueError(
-            f"{in_path}: expected 64000-byte screen or 65536-byte tileset after decompression, got {len(raw)} bytes"
-        )
+        label = "TILESET (256x16x16x4bpp)"
+        mnd = convert_tiles_vga_to_mnd(raw, dither=dither)
 
     final_bytes = compress_zx7(mnd) if zx7 else mnd
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -188,8 +301,8 @@ def convert_file(in_path: str, out_path: str, dither: bool = False, zx7: bool = 
         f.write(final_bytes)
 
     zx7_note = f", ZX7={len(final_bytes)} B" if zx7 else ""
-    in_note = "ZX7" if was_zx7 else "raw"
-    print(f"[vga2mnd] {os.path.basename(in_path)} ({in_note}) -> {out_path}: {kind}, raw={len(mnd)} B{zx7_note}")
+    in_note = f"ZX7 {len(data)}B" if was_zx7 else f"raw {len(data)}B"
+    print(f"[vga2mnd] {os.path.basename(in_path)} ({in_note}) -> {out_path}: {label}, raw={len(mnd)} B{zx7_note}")
 
 
 def main() -> int:
@@ -209,26 +322,30 @@ def main() -> int:
     )
     args = ap.parse_args()
 
-    if os.path.isdir(args.input):
-        targets = {"menu.vga", "screen1.vga", "tile1.vga", "tile2.vga", "tile3.vga"}
-        os.makedirs(args.output, exist_ok=True)
-        found = 0
-        for name in sorted(os.listdir(args.input)):
-            if name.lower() in targets:
-                stem = os.path.splitext(name)[0]
-                ext = ".MND" if name.isupper() else ".mnd"
-                convert_file(
-                    os.path.join(args.input, name),
-                    os.path.join(args.output, stem + ext),
-                    dither=args.dither,
-                    zx7=args.zx7,
-                )
-                found += 1
-        if found == 0:
-            print(f"No MENU.VGA / SCREEN1.VGA / TILE1..3.VGA files found in {args.input}", file=sys.stderr)
-            return 1
-    else:
-        convert_file(args.input, args.output, dither=args.dither, zx7=args.zx7)
+    try:
+        if os.path.isdir(args.input):
+            targets = {"menu.vga", "screen1.vga", "tile1.vga", "tile2.vga", "tile3.vga"}
+            os.makedirs(args.output, exist_ok=True)
+            found = 0
+            for name in sorted(os.listdir(args.input)):
+                if name.lower() in targets:
+                    stem = os.path.splitext(name)[0]
+                    ext = ".MND" if name.isupper() else ".mnd"
+                    convert_file(
+                        os.path.join(args.input, name),
+                        os.path.join(args.output, stem + ext),
+                        dither=args.dither,
+                        zx7=args.zx7,
+                    )
+                    found += 1
+            if found == 0:
+                print(f"No MENU.VGA / SCREEN1.VGA / TILE1..3.VGA files found in {args.input}", file=sys.stderr)
+                return 1
+        else:
+            convert_file(args.input, args.output, dither=args.dither, zx7=args.zx7)
+    except RuntimeError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
     return 0
 
 
