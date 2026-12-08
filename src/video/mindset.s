@@ -194,16 +194,15 @@ set_video_mode_mindset_tdy:
         tcall   convert_vga_font_for_mtdy_and_atigs
 
 ; description:
-;       Initialize Mindset native 320x200x16 mode (mode 2) for full-res VGA artwork.
+;       Initialize Mindset native 320x200x16 mode (mode 2) for 32 KiB 4bpp *.MND artwork.
+;       Tiles decompress directly into TILESEG (TILELOADSEG = TILESEG) and screens use
+;       only 32 KiB in SCRATCHSEG, fitting comfortably in a stock 256 KiB Mindset.
 set_video_mode_mindset:
         mov     ax,0002h                ; INT EFh, AH=00h, AL=02h: 320x200 16-color linear
         int     0efh
         call    gen_gray_luts_if_needed
         call    set_mindset_palette
         call    prepare_color_vars_tdy
-        ; Load 64 KiB VGA tiles into SCRATCHSEG, then pack to 32 KiB 4bpp in TILESEG
-        mov     ax,[SCRATCHSEG]
-        mov     [TILELOADSEG],ax
         tcall   convert_vga_font_for_mtdy_and_atigs
 
 ; description:
@@ -461,27 +460,13 @@ plot_cursor_big_mindset:
         ret
 
 ; description:
-;       Fade-in pixel transfer from 320x200x8bpp VGA buffer (ds:si) to
+;       Fade-in byte transfer from 320x200x4bpp linear *.MND buffer (ds:si) to
 ;       320x200x4bpp linear Mindset VRAM (es = 0B800h).
-;       Strictly skips offsets >= 64000 to protect Mindset GCP memory at BFD00h.
-emulate_movsb_to_vga_on_mindset:
-        cmp     di,64000
+;       Strictly skips offsets >= 32000 to protect Mindset GCP memory at BFD00h.
+emulate_movsb_to_mnd_on_mindset:
+        cmp     di,32000
         jae     .skip
-        push    ax,bx,di
-        lodsb                           ; al = 8-bit VGA pixel
-        mov     bx,VGA_TO_IRGB_LUT
-        cs      xlatb                   ; al = IRGB << 4 (low nibble is 0)
-        shr     di,1                    ; di = linear byte offset (0..31999), CF = odd x
-        jc      .odd_pixel
-        and     byte [es:di],0fh
-        or      byte [es:di],al
-        pop     di,bx,ax
-        ret
-.odd_pixel:
-        shr     al,4
-        and     byte [es:di],0f0h
-        or      byte [es:di],al
-        pop     di,bx,ax
+        movsb
 .skip:
         ret
 
@@ -523,31 +508,6 @@ emulate_movsb_to_tdy_on_mindset:
         stosw                           ; store 4 pixels (2 bytes)
 .skip:
         pop     di,dx,bx,ax
-        ret
-
-; description:
-;       Convert 256 linear 16x16x8bpp VGA tiles (64 KiB in TILELOADSEG) to
-;       256 linear 16x16x4bpp IRGB tiles (32 KiB in TILESEG) for Mindset mode 2.
-convert_tiles_mindset_vga:
-        call    fill_transparent_pixels
-        push    ds,es,si,di,bx,cx,dx
-        mov     ds,[cs:TILELOADSEG]
-        mov     es,[cs:TILESEG]
-        xor     si,si
-        xor     di,di
-        mov     bx,VGA_TO_IRGB_LUT
-        mov     cx,32768
-.loop:
-        lodsw                           ; al = left pixel, ah = right pixel
-        cs      xlatb                   ; al = left IRGB << 4
-        mov     dl,al
-        mov     al,ah
-        cs      xlatb                   ; al = right IRGB << 4
-        shr     al,4                    ; al = right IRGB
-        or      al,dl                   ; pack two 4bpp pixels into one byte
-        stosb
-        loop    .loop
-        pop     dx,cx,bx,di,si,es,ds
         ret
 
 ; description:

@@ -1023,17 +1023,17 @@ mode_vars_mindset:
 .radar_color_frame      dw      15
 
 .stride_tile            dw      8
-.framebuf_size          dw      64000
+.framebuf_size          dw      32000
 .font_size              dw      305
-.tileset_size           dw      65535   ; we cannot get closer to 64 KiB
+.tileset_size           dw      32768
 .tileseg_paragraphs     dw      800h
 .tile_offset_shift_val  dw      1
 .tile_row_offset        dw      2560
 
-.fadestep_chunks        dw      (10000h / FADESTEPS)    ; FADESTEP chunks totaling VGA RAM size
-.lfsr_tap_bits          dw      1101000000001000B       ; optimal 2^16 tap bits are 16,15,13,4
+.fadestep_chunks        dw      (8000h / FADESTEPS)     ; FADESTEP chunks totaling 32 KiB 4bpp screen
+.lfsr_tap_bits          dw      0110000000000000B       ; optimal 2^15 tap bits are 15,14
 
-.file_exts              db      "VGAVGAVGAVGA"
+.file_exts              db      "VGAMNDMNDMND"
 
 .plot_cursor            dw      plot_cursor_mindset
 .plot_cursor_big        dw      plot_cursor_big_mindset
@@ -1046,12 +1046,12 @@ mode_vars_mindset:
 .clear_rect_white       dw      clear_rect_white_mindset
 .calc_screen_offset     dw      calc_screen_offset_mindset
 .mode_specific_entry    dw      dummy_func
-.mode_specific_string   dw      menu_string_transparency_n_a
+.mode_specific_string   dw      menu_string_fixed_palette
 .set_video_mode         dw      set_video_mode_mindset
 .restore_old_mode       dw      restore_old_mode_generic
 
-.converting_sys_to_vid_movsb    dw      emulate_movsb_to_vga_on_mindset
-.convert_tiles          dw      convert_tiles_mindset_vga
+.converting_sys_to_vid_movsb    dw      emulate_movsb_to_mnd_on_mindset
+.convert_tiles          dw      dummy_func
 .convert_screen         dw      dummy_func
 
 ;----------------------------------------

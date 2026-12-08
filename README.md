@@ -16,11 +16,11 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 
 ### Quick Start on Mindset
 
-* **Stock 256 KiB Mindset (TDY artwork + Mindset CSP audio, ~174 KiB game RAM):**
+* **Stock 256 KiB Mindset with standard TDY assets (~174 KiB game RAM, no conversion needed):**
   ```
   px3_ose /vr /ak
   ```
-* **Full-resolution 320×200×16 VGA artwork + Mindset CSP audio (~222 KiB game RAM):**
+* **Stock 256 KiB Mindset with full-res 320×200×16 4bpp `*.MND` assets (~191 KiB game RAM):**
   ```
   px3_ose /vs /ak
   ```
@@ -30,9 +30,10 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 
 | Option | Mode | Artwork | Total Game RAM | Notes |
 | :---: | --- | --- | ---: | --- |
-| `/vr` | Mindset 320×200 / 16-color (doubled pixels) | `*.TDY` + `FONT.VGA` | ~174 KiB | Recommended for stock 256 KiB Mindset & 360 KB floppies |
-| `/vs` | Mindset 320×200 / 16-color | `*.VGA` + `FONT.VGA` | ~222 KiB | Full-res 320×200 tiles; fits clean 256 KiB DOS or 384/512 KiB |
+| `/vr` | Mindset 320×200 / 16-color (doubled pixels) | `*.TDY` + `FONT.VGA` | ~174 KiB | Works out of the box with standard Planet X3 `*.TDY` files |
+| `/vs` | Mindset 320×200 / 16-color (`4bpp .MND`) | `*.MND` + `FONT.VGA` | ~191 KiB | Full-res 320×200 EGA-depth 4bpp assets (`tools/vga2mnd.py`); fits stock 256 KiB Mindset with ~65 KiB free for DOS |
 
+* Why `*.MND` instead of raw `*.VGA`: a stock 1984 Mindset M1001 has 256 KiB conventional RAM and 32 KiB VRAM (100% occupied by the 320×200×4bpp framebuffer). Loading 64 KiB 8bpp `*.VGA` files into `SCRATCHSEG` would require ~224 KiB + MS-DOS (> 256 KiB). Pre-packing to 32 KiB linear 4bpp `*.MND` cuts `SCRATCHSEG` in half, loads `TILE1..3.MND` directly into `TILESEG` with zero runtime conversion, and halves floppy disk usage.
 * Uses native Mindset Mode 2 (`INT EFh, AH=00h, AL=02h`, linear 4bpp framebuffer at `B800:0000`, 160 bytes/row).
 * Programs both Monitor RGBI (`bits 15..12`) and 512-color TV/analog BGR (`bits 8..0`) palette registers via `INT EFh, AH=0Ah`, with `/g` grayscale support.
 * Strictly keeps all VRAM writes within bytes `0..31999`, protecting Mindset's Graphics Coprocessor (GCP) mailbox at `B800:7D00..7FFF` (`BFD00h..BFFFFh`).
@@ -51,12 +52,24 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 * Safe ROM detection (`detect_mindset`) verifies distinct non-`IRET` ROM vectors (`>= F000h`) at `INT EEh`/`INT EFh` and `GET BUFFER INFO` (`BX == 0B800h`) before enabling Mindset hooks.
 * Uses Mindset's `INT 1Ch` + `INT EEh AH=34h/35h` system timer at 400 Hz (divided by alternating 5/6 → **72.73 Hz**, matching the PC's 72.83 Hz) and a 16-bit Galois LFSR + timer tick PRNG instead of IBM PC 8253/8259/PPI/CGA I/O ports (`20h`, `40h`, `42h`, `43h`, `61h`, `3D9h`), which are trapped on Mindset.
 
-Mindset Audio Tools (`tools/`)
-------------------------------
+Mindset Asset & Audio Tools (`tools/`)
+--------------------------------------
 
-Two zero-dependency Python 3 tools are included for authoring and previewing Mindset CSP audio (including compatibility with [Mindset_MiSTer](https://github.com/thePublicer/Mindset_MiSTer)'s `rtl/mindset_sound.sv`):
+Three zero-dependency Python 3 tools are included for converting Mindset graphics/audio assets and previewing CSP sound (including compatibility with [Mindset_MiSTer](https://github.com/thePublicer/Mindset_MiSTer)'s `rtl/mindset_sound.sv`):
 
-### 1. Native Mindset CSP Music Converter (`tools/mid2csp.py`)
+### 1. 4bpp 16-Color Mindset Artwork Converter (`tools/vga2mnd.py`)
+
+Converts Planet X3's 64 KiB 8bpp `*.VGA` screens (`MENU.VGA`, `SCREEN1.VGA`) and tilesets (`TILE1..3.VGA`) offline into 32 KiB linear 4bpp 16-color `*.MND` assets for `/vs` using `px3_ose`'s exact `VGA_TO_IRGB_LUT` (or optional `--dither` via `VGA_TO_ETGA_LUT`) and `fill_transparent_pixels`:
+
+```bash
+# Batch-convert all MENU.VGA, SCREEN1.VGA, TILE1..3.VGA in a folder to ZX7-compressed *.MND
+python3 tools/vga2mnd.py path/to/px3_assets/ -o mindset_assets/ --zx7
+
+# Convert a single file with optional 2-color ordered dithering
+python3 tools/vga2mnd.py TILE1.VGA --dither --zx7 -o TILE1.MND
+```
+
+### 2. Native Mindset CSP Music Converter (`tools/mid2csp.py`)
 
 Converts Standard MIDI (`.mid`) files or existing Planet X3 `T_*.BIN` tracks into native 6-voice `DEVICE_MINDSET_CSP = 4` `.bin` files (drop-in replacements for `T_*.BIN` on Mindset), with built-in **3-pass lossless `soundsys.s` pattern compression** (`$D3`/`$FD`/`$D7`/`$FC`) and byte-exact verification to stay well under the 32 KiB `ssy_mus_data_size` buffer:
 
@@ -74,7 +87,7 @@ python3 tools/mid2csp.py T_MENU.BIN --zx7 -o T_MENU_CSP.BIN
 python3 tools/mid2csp.py --demo --zx7 -o demo_csp.bin
 ```
 
-### 2. Offline Mindset CSP & DAC/LPF WAV Simulator (`tools/mindset_csp_sim.py`)
+### 3. Offline Mindset CSP & DAC/LPF WAV Simulator (`tools/mindset_csp_sim.py`)
 
 Simulates Mindset's Mode 1/2 CSP chips, the exact `src/audio/tnd_mindset.s` register translation, and `Mindset_MiSTer` `rtl/mindset_sound.sv`'s multiplying DAC + 4-pole analog reconstruction LPF, rendering 16-bit stereo PCM `.wav` previews (transparently decompressing ZX7 files when `z88dk-dzx7` is on `PATH`):
 

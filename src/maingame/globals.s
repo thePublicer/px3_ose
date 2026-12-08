@@ -167,7 +167,7 @@ VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
                         db "p-ATI-GS          640x200 / 16-color",13,10
                         db "q-Amstrad PC1512  640x200 / 16-color",13,10
                         db "r-Mindset         320x200 / 16-color    (doubled pixels)",13,10
-                        db "s-Mindset         320x200 / 16-color",13,10
+                        db "s-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
                         db "$"
 
                         ; NOTE: Video modes using the VGA artwork are grouped together.
