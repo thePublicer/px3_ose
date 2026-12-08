@@ -183,8 +183,10 @@ ssy_init:
         mov     ax,word [cs:SSY_SEG]
         mov     ds,ax
 
+%ifndef MINDSET_ONLY
         mov     ax,ssy_adlib_write
         mov     word [SSY_ADLIB_WR],ax
+%endif
 
         mov     byte [SSY_MUS_ENABLE],0
         mov     word [SSY_OPL2LPT_BASE],0
@@ -192,8 +194,10 @@ ssy_init:
         mov     al,DEVICE_SPEAKER
         call    _ssy_set_device
 
+%ifndef MINDSET_ONLY
         mov     dx,0
         call    ssy_opl_output
+%endif
 
         pop     ds
         ret
@@ -216,6 +220,7 @@ ssy_shut:
 
 
 
+%ifndef MINDSET_ONLY
 ;------------------------------------------------------------------------------
 ; set Adlib music output device, music gets stopped
 ; IN: DX=0 for normal Adlib (default)
@@ -249,6 +254,7 @@ _ssy_sao_lpt:
 
         pop     ds
         ret
+%endif ; !MINDSET_ONLY
 
 
 
@@ -290,6 +296,11 @@ _ssy_set_device:
 
 .L1c:
 
+%ifdef MINDSET_ONLY
+        mov     ax,ssy_pcspe_init
+        mov     bx,mindset_csp_shut
+        mov     cx,dummy_func
+%else
         cmp     al,DEVICE_NONE
         jne     .L2
         cmp     byte [cs:is_mindset],1
@@ -305,6 +316,7 @@ _ssy_set_device:
         mov     ax,ssy_adlib_init
         mov     bx,ssy_adlib_shut
         mov     cx,ssy_adlib_update
+%endif
 
 _ss_mp_set_device:
 
@@ -332,6 +344,7 @@ ssy_music_play:
 
         mov     al,byte [SSY_MUS_DATA]
 
+%ifndef MINDSET_ONLY
         cmp     al, 5
         jl      .no_midi
         pop     ds
@@ -342,6 +355,7 @@ ssy_music_play:
         ret
 
 .no_midi:
+%endif
 
         call    _ssy_set_device
 
@@ -924,6 +938,7 @@ ssy_tandy_update:
 
 
 
+%ifndef MINDSET_ONLY
 ; destroys dx
 ssy_tandy_write:
         mov     dx,[cs:ssy_base_port]
@@ -961,9 +976,11 @@ ssy_tndlpt_write:
 
 %include "tnd_cms.s"
 %include "tnd_cmslpt.s"
+%endif ; !MINDSET_ONLY
 %include "tnd_mindset.s"
 
 
+%ifndef MINDSET_ONLY
 ;------------------------------------------------------------------------------
 ; Adlib stuff
 
@@ -1236,3 +1253,4 @@ ssy_opl2lpt_write:
         jne     .t0
 
         ret
+%endif ; !MINDSET_ONLY

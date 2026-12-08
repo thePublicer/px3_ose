@@ -23,6 +23,7 @@
 ; *)  Of or for 8-Bit Productions LLC
 ; **) Partly for 8-Bit Productions LLC
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       Plotting routine for a horizontally aligned group of nominally
 ;       eight pixels on nominally black background.
@@ -379,6 +380,7 @@ plot8pix_pc1512:
         mov     al,0fh
         out     dx,al
         ret
+%endif ; !MINDSET_ONLY
 
 ; description:
 ;       Plotting routine for a horizontally aligned group of nominally
@@ -424,6 +426,7 @@ plot8pix_mtdy:
         stosw
         ret
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       Plotting routine for a horizontally aligned group of nominally
 ;       eight pixels on nominally black background.
@@ -479,3 +482,4 @@ plot8pix_atigs:
         and     ax,dx
         stosw
         ret
+%endif ; !MINDSET_ONLY

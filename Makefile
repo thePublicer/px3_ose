@@ -37,6 +37,7 @@ DATE_UNIX = $(shell date -d $(DATE_ISO) +%s)
 
 # pass version strings to yasm and sneak in some compatibility headers
 YASM_FLAGS := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map.txt -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s -P emu80186.s
+YASM_FLAGS_MINDSET := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map_mnd.txt -D MINDSET_ONLY=1 -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s
 
 # environment variables for mtools: no long file names, fixed time stamps, fixed time zone
 MCOPYOPTS := MTOOLS_NO_VFAT=1 SOURCE_DATE_EPOCH=$(DATE_UNIX) TZ=UTC
@@ -47,7 +48,20 @@ build/px3_ose.com: build/game_rel.com
 	touch build/px3_ose.com
 
 build/game_rel.com: Makefile $(SRC)
+	mkdir -p build
 	yasm -o build/game_rel.com $(YASM_FLAGS) -f bin src/maingame/main.s
+
+# Mindset-only build (strips non-Mindset video/audio drivers for extra 256 KiB RAM headroom)
+mindset: build/px3_mnd.com
+
+build/px3_mnd.com: build/game_mnd.com
+	rm -f build/px3_mnd.com
+	$(UPX) --8086 -o build/px3_mnd.com build/game_mnd.com
+	touch build/px3_mnd.com
+
+build/game_mnd.com: Makefile $(SRC)
+	mkdir -p build
+	yasm -o build/game_mnd.com $(YASM_FLAGS_MINDSET) -f bin src/maingame/main.s
 
 # game assets
 
@@ -200,12 +214,12 @@ build/full1200.img: assets build/px3_ose.com
 	$(foreach file,$(SOUND),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 	$(foreach file,$(MUSIC_MIDI),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
-.PHONY: clean dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
+.PHONY: clean mindset dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
 
 clean:
-	rm build/map.txt
-	rm build/*.img
-	rm build/*.com
+	rm -f build/map.txt build/map_mnd.txt
+	rm -f build/*.img
+	rm -f build/*.com
 	rm build/assets/*.bin
 	rm build/assets/*.map
 	rm build/assets/*.cg2

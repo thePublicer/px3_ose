@@ -33,6 +33,11 @@
 ; PCem's default gray ramp for monochrome CGA screens
 gray_ramp db 0,1,2,3,4,8,5,9,6,10,7,11,12,13,14,15
 
+%ifdef MINDSET_ONLY
+; On Mindset, /g grayscale is handled directly by set_mindset_palette using gray_ramp.
+gen_gray_luts_if_needed:
+        ret
+%else
 ; description:
 ;       Converts the VGA palette to grayscale, if grayscale mode is enabled.
 palette_to_gray:
@@ -499,6 +504,7 @@ set_video_mode_pc1512:
         ret
         .error:
         tcall   video_error
+%endif ; !MINDSET_ONLY
 
 ; description:
 ;       Tries to detect the type of video hardware in a safe manner.
@@ -510,6 +516,9 @@ detect_video_hw:
         mov     word [video_hw],VIDEO_HW_MINDSET | VIDEO_HW_CGA_LIKE
         jmp     .end
         .check_for_vga:
+%ifdef MINDSET_ONLY
+        mov     word [video_hw],0
+%else
         ; check whether it supports VGA's "read combination code"
         mov     ax,1a00h
         int     10h
@@ -580,6 +589,7 @@ detect_video_hw:
         .is_newer_non_etga_tandy:
         mov     word [video_hw],VIDEO_HW_TANDY
         jmp     .end
+%endif ; !MINDSET_ONLY
         .end:
         ret
 
@@ -619,6 +629,7 @@ restore_old_mode_generic:
         int     10h
         ret
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       Restore the old video mode, disabling Plantronics ColorPlus mode.
 restore_old_mode_plantronics:
@@ -645,3 +656,4 @@ restore_old_mode_gs:
         mov     al,[cs:old_mode]        ; mode saved at program start
         int     10h
         ret
+%endif ; !MINDSET_ONLY

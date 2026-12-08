@@ -16,22 +16,24 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 
 ### Quick Start on Mindset
 
-* **Stock 256 KiB Mindset with standard TDY assets (~174 KiB game RAM, no conversion needed):**
+* **Stock 256 KiB Mindset with standard TDY assets (no conversion needed):**
   ```
-  px3_ose /vr /ak
+  px3_mnd /va /ab          (Mindset-only build: ~158 KiB game RAM; /vr /ak also accepted)
+  px3_ose /vr /ak          (Universal build:    ~174 KiB game RAM)
   ```
-* **Stock 256 KiB Mindset with full-res 320×200×16 4bpp `*.MND` assets (~191 KiB game RAM):**
+* **Stock 256 KiB Mindset with full-res 320×200×16 4bpp `*.MND` assets:**
   ```
-  px3_ose /vs /ak
+  px3_mnd /vb /ab          (Mindset-only build: ~174 KiB game RAM; /vs /ak also accepted)
+  px3_ose /vs /ak          (Universal build:    ~190 KiB game RAM)
   ```
 * Add `/g` for grayscale palette output on monochrome TVs/monitors.
 
 ### Video Modes (`src/video/mindset.s`)
 
-| Option | Mode | Artwork | Total Game RAM | Notes |
-| :---: | --- | --- | ---: | --- |
-| `/vr` | Mindset 320×200 / 16-color (doubled pixels) | `*.TDY` + `FONT.VGA` | ~174 KiB | Works out of the box with standard Planet X3 `*.TDY` files |
-| `/vs` | Mindset 320×200 / 16-color (`4bpp .MND`) | `*.MND` + `FONT.VGA` | ~191 KiB | Full-res 320×200 EGA-depth 4bpp assets (`tools/vga2mnd.py`); fits stock 256 KiB Mindset with ~65 KiB free for DOS |
+| `px3_mnd` | `px3_ose` | Mode | Artwork | RAM (`px3_mnd` / `px3_ose`) | Notes |
+| :---: | :---: | --- | --- | ---: | --- |
+| `/va` | `/vr` | Mindset 320×200 / 16-color (doubled pixels) | `*.TDY` + `FONT.VGA` | ~158 KiB / ~174 KiB | Works out of the box with standard Planet X3 `*.TDY` files |
+| `/vb` | `/vs` | Mindset 320×200 / 16-color (`4bpp .MND`) | `*.MND` + `FONT.VGA` | ~174 KiB / ~190 KiB | Full-res 320×200 EGA-depth 4bpp assets (`tools/vga2mnd.py`); leaves ~82 KiB free for DOS on 256 KiB Mindset with `px3_mnd.com` |
 
 * Why `*.MND` instead of raw `*.VGA`: a stock 1984 Mindset M1001 has 256 KiB conventional RAM and 32 KiB VRAM (100% occupied by the 320×200×4bpp framebuffer). Loading 64 KiB 8bpp `*.VGA` files into `SCRATCHSEG` would require ~224 KiB + MS-DOS (> 256 KiB). Pre-packing to 32 KiB linear 4bpp `*.MND` cuts `SCRATCHSEG` in half, loads `TILE1..3.MND` directly into `TILESEG` with zero runtime conversion, and halves floppy disk usage.
 * Uses native Mindset Mode 2 (`INT EFh, AH=00h, AL=02h`, linear 4bpp framebuffer at `B800:0000`, 160 bytes/row).
@@ -40,7 +42,7 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 
 ### Audio Driver (`src/audio/tnd_mindset.s`)
 
-* Select **`k-Mindset CSP`** (`/ak`) in the audio menu.
+* Select **`b-Mindset CSP`** (`/ab`, or `/ak` alias) in `px3_mnd.com`, or **`k-Mindset CSP`** (`/ak`) in `px3_ose.com`.
 * Uses Mindset ROM BIOS `INT EEh` (`AH=24h` Set Sound Mode, `AH=25h` Set Sound Registers, `AH=27h` Stereo Module Check) with dirty-bitmask batching (one BIOS call per tick) and full-scale `0xFF` TDM linear volumes.
 * Supports **both** music formats transparently:
   * **Existing `T_*.BIN` (`DEVICE_TANDY = 2`)**: emulates SN76489 Tones 1–3 on on-board CSP Mode 1 Voices 1–3 and Noise + stereo fill on the optional Slot 0 Stereo Sound Module (Mode 2), with mono percussion fallback on Voice 4.
@@ -109,10 +111,15 @@ Building
 Requires `yasm`, `upx` (`upx-ucl`), `z88dk-zx7`/`z88dk-dzx7`, `mtools`, and `dos2unix`:
 
 ```bash
+# Universal build (all IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad + 1984 Mindset)
 make build/px3_ose.com
+
+# Mindset-only build (strips non-Mindset video/audio drivers & uses native Intel 80186 opcodes)
+make mindset
 ```
 
-This produces the uncompressed `build/game_rel.com` and UPX-packed `build/px3_ose.com`.
+* `make build/px3_ose.com` produces `build/game_rel.com` (~61.1 KiB) and UPX-packed `build/px3_ose.com` (~26.8 KiB).
+* `make mindset` (`-D MINDSET_ONLY=1`) produces `build/game_mnd.com` (~44.6 KiB) and UPX-packed `build/px3_mnd.com` (~17.8 KiB), saving **~16.1 KiB of conventional RAM** on a stock 256 KiB Mindset M1001.
 
 License
 -------

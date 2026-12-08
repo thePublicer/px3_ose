@@ -30,6 +30,14 @@
 
 SSY_SEG                 dw      0
 
+%ifdef MINDSET_ONLY
+SOUNDMENU               db      "ab"
+                        db      10,"Choose audio device (Mindset): (/a)",13,10
+                        db      "-----------------------------------",13,10
+                        db      "a-None",13,10
+                        db      "b-Mindset CSP",13,10
+                        db      "$"
+%else
 SOUNDMENU               db      "ak"
                         db      10,"Choose audio device for music: (/a)",13,10
                         db      "-----------------------------------",13,10
@@ -57,6 +65,7 @@ LPTMENU                 db      "13"
                         db      "1-LPT1 (378h)",13,10
                         db      "2-LPT2 (278h)",13,10
                         db      "3-LPT3 (3BCh)",13,10,"$"
+%endif
 
 
 SOUND_INITIALIZED       db      0
@@ -135,6 +144,13 @@ ask_sound:
         mov     si,SOUNDMENU
         ; if a valid mode has been requested via command line, use that one instead
         mov     al,[cmd_arg_a]
+%ifdef MINDSET_ONLY
+        ; Accept /ak as an alias for b-Mindset CSP so universal scripts keep working
+        cmp     al,'k'
+        jne     .no_k_alias
+        mov     al,'b'
+.no_k_alias:
+%endif
         cmp     al,[si]                 ; compare to start of allowed character range
         jb      .ask_anyway
         cmp     al,[si+1]               ; compare to end of allowed character range
@@ -147,11 +163,16 @@ ask_sound:
         mov     bh,0
         mov     bl,al
         sub     bx,'a'
+%ifdef MINDSET_ONLY
+        cmp     bx,2                    ; highest sound device number
+%else
         cmp     bx,11                   ; highest sound device number
+%endif
         jnb     ask_sound
         shl     bx,1
         mov     si,[.block_addr_lut+bx]
         call    set_music_mode_vars
+%ifndef MINDSET_ONLY
         cmp     word [cmd_arg_p],0      ; check for port override option
         je      .no_port_override
         mov     ax,[cmd_arg_p]
@@ -163,9 +184,14 @@ ask_sound:
         jne     .l1                     ; ssy_base_port overridden by /p => no prompt
         call    LPTsetup
 .l1:
+%endif
         call    [ssy_device_init_func]
         ret
 
+%ifdef MINDSET_ONLY
+.block_addr_lut dw      music_mode_vars
+                dw      music_mode_vars_mindset
+%else
 .block_addr_lut dw      music_mode_vars
                 dw      music_mode_vars_speaker
                 dw      music_mode_vars_tandy
@@ -195,6 +221,7 @@ LPTsetup:
         mov     WORD [bx],03BCh
 .E1:
         RET
+%endif
 
 ;========================================================================
 ; Initialize sound system
@@ -215,8 +242,10 @@ set_sound:
 
         ; init sound
         call    ssy_init
+%ifndef MINDSET_ONLY
         mov     dx,[ADLIB_PORT]         ; 0=adlib, otherwise LPT port
         call    ssy_opl_output          ; enable OPL2LPT
+%endif
 
         ; Start music playing
         call    ssy_music_play

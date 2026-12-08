@@ -182,6 +182,7 @@ PLOT_CHAR_COLOR:
 
 ; --------------------------------------------------------------
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       String plotting routine for CGA.
 ; parameters:
@@ -1072,3 +1073,4 @@ plot_string_color_vga:
         pop     si
         loop    .L1
         ret
+%endif ; !MINDSET_ONLY

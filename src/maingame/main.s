@@ -36,7 +36,9 @@
 %include "savegame.s"                   ; global variables for the (saved) game state
 %include "coords.s"                     ; global variables and init code for on-screen positions
 %include "modevars.s"                   ; global variables and init code for video mode specifics
+%ifndef MINDSET_ONLY
 %include "scrl_clr.s"                   ; scroll_up_*, clear_rect_*, calc_screen_offset_*
+%endif
 %include "choice.s"                     ; Simple menu-get-keystroke function
 %include "soundsup.s"                   ; Supplimental sound vars and code
 %include "cmdline.s"                    ; command line parser
@@ -122,7 +124,11 @@ planetx3_start:
 
         xor     ax,ax                   ; exit code of 0 for clean exit
         call    EXITPROG
+%ifdef MINDSET_ONLY
+        db      'Engine: Planet X3 Open Source Edition (Mindset)',13,10
+%else
         db      'Engine: Planet X3 Open Source Edition',13,10
+%endif
         db      'Version ',GIT_TAG,GIT_MODIFIED,13,10
         db      'Source code available under GPL. See',13,10
         db      'https://github.com/planet-x3/px3_ose',13,10
@@ -132,6 +138,7 @@ planetx3_start:
 start_game:
         mov     si,FILENAME_IN
         call    LOAD_SCREEN             ; gameplay screen
+%ifndef MINDSET_ONLY
         ; HACK: clear last line in Hercules mode to work around a graphical bug
         cmp     word [set_video_mode],set_hercules_640x300x2
         jne     .S0
@@ -140,6 +147,7 @@ start_game:
         mov     cx,40
         rep     stosw
 .S0:
+%endif
         mov     byte [in_intro_menu],0
         ; keep playing the jukebox music track unless it is the MENU, WIN or LOSE track
         cmp     byte [active_track],0
@@ -204,6 +212,18 @@ ask_video:
         mov     si,VIDEOMENU
         ; if a valid mode has been requested via command line, use that one instead
         mov     al,[cmd_arg_v]
+%ifdef MINDSET_ONLY
+        ; Accept universal build aliases /vr (TDY) and /vs (MND) as /va and /vb
+        cmp     al,'r'
+        jne     .not_vr
+        mov     al,'a'
+        jmp     .check_range
+.not_vr:
+        cmp     al,'s'
+        jne     .check_range
+        mov     al,'b'
+.check_range:
+%endif
         cmp     al,[si]                 ; compare to start of allowed character range
         jb      .ask_anyway
         cmp     al,[si+1]               ; compare to end of allowed character range
@@ -216,12 +236,20 @@ ask_video:
         mov     bh,0
         mov     bl,al
         sub     bx,'a'
+%ifdef MINDSET_ONLY
+        cmp     bx,2                    ; highest mode number
+%else
         cmp     bx,19                   ; highest mode number
+%endif
         jnb     ask_video
         shl     bx,1
         mov     si,[.block_addr_lut+bx]
         tcall   set_mode_vars           ; tail call
 
+%ifdef MINDSET_ONLY
+.block_addr_lut dw      mode_vars_mindset_tdy
+                dw      mode_vars_mindset
+%else
 .block_addr_lut dw      mode_vars_cg2
                 dw      mode_vars_hercules
                 dw      mode_vars_ega_mono
@@ -241,14 +269,17 @@ ask_video:
                 dw      mode_vars_pc1512
                 dw      mode_vars_mindset_tdy
                 dw      mode_vars_mindset
+%endif
 
 %include "setmode.s"                    ; video mode initialization
 %include "convert.s"                    ; conversion functions for tile graphics and fade-in
+%ifndef MINDSET_ONLY
 %include "ega.s"                        ; EGA routines
 %include "atigs.s"                      ; ATI Graphics Solution routines
 %include "etga.s"                       ; Tandy Video II (ETGA) routines
 %include "hercules.s"                   ; Hercules Graphics Card routines
 %include "pcplus.s"                     ; Plantronics ColorPlus routines
+%endif
 %include "mindset.s"                    ; 1984 Mindset graphics routines
 %include "backgrnd.s"                   ; background AI routines
 %include "builder.s"                    ; builder routines
@@ -256,14 +287,18 @@ ask_video:
 %include "menus.s"                      ; game menus
 %include "plot8pix.s"                   ; plot8pix functions for radar etc.
 %include "radar.s"                      ; radar station scan routines
+%ifndef MINDSET_ONLY
 %include "plot_cur.s"                   ; plot_cursor_* functions
+%endif
 %include "scrdraw.s"                    ; draws tiles on the screen
 %include "textout.s"                    ; draws text on the screen
 %include "windows.s"                    ; draws command and status windows
 %include "soundsys.s"                   ; Sound/music routines by Alex
 %include "interrup.s"                   ; interrupt handling
+%ifndef MINDSET_ONLY
 %include "mpu.s"                        ; MPU routines
 %include "eventdec.s"                   ; MIDI player
+%endif
 %include "gameover.s"                   ; End-game screen
 %include "game.s"
 
@@ -281,6 +316,7 @@ FILENAME_MENU   db "MENU.CMP",0
 MAP_NAME        db "MAP--.MAP",0        ; Map name
 HEXARRAY        db "0123456789ABCDEF"
 
+%ifndef MINDSET_ONLY
 %include "palsluts.s"
 
 SET_VGA_PALETTE:
@@ -303,6 +339,7 @@ SET_VGA_PALETTE:
         inc     cl
         jnz     .L1
         ret
+%endif ; !MINDSET_ONLY
 
 ; This exit procedore is now a combined exit+error handler.  To exit, you must
 ; use CALL EXITPROG and then the very next line MUST be a DB 'message',0 statement.

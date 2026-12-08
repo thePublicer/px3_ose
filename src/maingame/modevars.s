@@ -60,6 +60,26 @@ lfsr_tap_bits           dw      0010000000010101B       ; optimal 2^14 tap bits 
 
 file_exts               db      "CGACGACGACGA"
 
+%ifdef MINDSET_ONLY
+plot_cursor             dw      plot_cursor_mindset
+plot_cursor_big         dw      plot_cursor_big_mindset
+i_plot_tile             dw      i_plot_tile_mindset
+plot_string             dw      plot_string_mindset
+plot_string_color       dw      plot_string_color_mindset
+plot8pix                dw      plot8pix_mtdy
+scroll_up               dw      scroll_up_mindset
+clear_rect              dw      clear_rect_mindset
+clear_rect_white        dw      clear_rect_white_mindset
+calc_screen_offset      dw      calc_screen_offset_mindset
+mode_specific_entry     dw      dummy_func
+mode_specific_string    dw      menu_string_fixed_palette
+set_video_mode          dw      set_video_mode_mindset_tdy
+restore_old_mode        dw      restore_old_mode_generic
+
+converting_sys_to_vid_movsb     dw      emulate_movsb_to_tdy_on_mindset
+convert_tiles           dw      convert_tiles_mindset_tdy
+convert_screen          dw      dummy_func
+%else
 plot_cursor             dw      plot_cursor_cga
 plot_cursor_big         dw      plot_cursor_big_cga
 i_plot_tile             dw      i_plot_tile_cga
@@ -78,11 +98,14 @@ restore_old_mode        dw      restore_old_mode_generic
 converting_sys_to_vid_movsb     dw      wrapped_movsb
 convert_tiles           dw      dummy_func
 convert_screen          dw      dummy_func
+%endif
 
 align   2
 mode_vars_end:
 
 ;----------------------------------------
+
+%ifndef MINDSET_ONLY
 
 align   2
 mode_vars_cmp:
@@ -946,6 +969,8 @@ mode_vars_pc1512:
 .convert_tiles          dw      convert_tiles_pc1512
 .convert_screen         dw      convert_screen_pc1512
 
+%endif ; !MINDSET_ONLY
+
 ;----------------------------------------
 
 align   2
@@ -1128,6 +1153,7 @@ music_mode_vars_end:
 
 ;----------------------------------------
 
+%ifndef MINDSET_ONLY
 align   2
 music_mode_vars_speaker:
 .ssy_seg_paragraphs     dw      860h    ; 32768 + 1536 bytes
@@ -1269,6 +1295,7 @@ music_mode_vars_mt32:
 .ssy_uses_lpt           db      0
 .ssy_default_music_on   db      1
 .ssy_file_name_marker   db      'M'
+%endif ; !MINDSET_ONLY
 
 ;----------------------------------------
 

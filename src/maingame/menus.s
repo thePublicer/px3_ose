@@ -28,6 +28,7 @@ CLEAR_MENU_WINDOW:
         mov     di,[rect_menu]
         mov     cx,68
         mov     bx,56
+%ifndef MINDSET_ONLY
         ; special case: widen for low-res EGA and modified text mode
         cmp     word [set_video_mode],set_video_mode_ega_low
         je      .do_adj
@@ -36,6 +37,7 @@ CLEAR_MENU_WINDOW:
         .do_adj:
         add     cx,4
         .skip_adj:
+%endif
         jmp     [clear_rect]
 
 GAME_MENU:
@@ -78,6 +80,7 @@ game_menu_prepare_entries:
         mov     byte [GAME_MENU01+109],"F"
         .after_sound_fx:
 
+%ifndef MINDSET_ONLY
         ; adjust transparency string
         cmp     byte [VIDEO_TRANS],1
         je      .transparency_on
@@ -91,6 +94,7 @@ game_menu_prepare_entries:
         mov     byte [menu_string_transparency_on+14],"N"
         mov     byte [menu_string_transparency_on+15]," "
         .after_transparency:
+%endif
 
         ret
 
@@ -249,6 +253,7 @@ TOGGLE_SOUNDFX:
         xor     byte [SOUNDFX_ON],1     ; toggle var between 1 and 0
         ret
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       Handler function for the TRANSPARENCY entry.
 TOGGLE_TRANS:
@@ -328,6 +333,7 @@ toggle_inverted:
         mov     word [plot8pix],plot8pix_cga
         .end:
         ret
+%endif ; !MINDSET_ONLY
 
 ; data structure for the intro menu
 intro_menu_items:

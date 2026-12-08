@@ -487,6 +487,7 @@ LOAD_TILES:
         push    es
         push    di
 
+%ifndef MINDSET_ONLY
         ; This is the most convenient spot to process tile set overrides:
         ; If tileset_size indicates VGA and cmd_arg_o is 2 or 4,
         ; use CGA or TDY, instead, and convert convert it to VGA format.
@@ -503,6 +504,7 @@ LOAD_TILES:
         jne     .load_normal
         call    load_tiles_o4
         jmp     .end
+%endif
 
         .load_normal:
         mov     si,FILENAME_TILES       ; ds:si = filename
@@ -520,6 +522,7 @@ LOAD_TILES:
         ret
 
 
+%ifndef MINDSET_ONLY
 ; description:
 ;       Load the CGA tile set, convert it to 256 colors and potentially convert it further.
 load_tiles_o2:
@@ -678,6 +681,7 @@ load_tiles_o4:
         dw      0101h,0606h,0202h,0707h
         dw      0808h,0d0dh,0b0bh,0c0ch
         dw      0909h,0e0eh,0a0ah,0f0fh
+%endif ; !MINDSET_ONLY
 
 
 ; description:

@@ -147,6 +147,13 @@ VIDEO_HW_PCJR_OR_BETTER equ     VIDEO_HW_PCJR_OR_TANDY | VIDEO_HW_TANDY | VIDEO_
 VIDEO_HW_COMPOSITE      equ     VIDEO_HW_CGA_LIKE | VIDEO_HW_PCJR_OR_BETTER
 
 
+%ifdef MINDSET_ONLY
+VIDEOMENU               db "ab",10,"Choose Video Mode (Mindset): (/v)",13,10
+                        db "---------------------------------",13,10
+                        db "a-Mindset         320x200 / 16-color    (doubled pixels)",13,10
+                        db "b-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
+                        db "$"
+%else
 VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
                         db "-----------------------",13,10
                         db "a-CGA Monochrome  640x200 / 2-color",13,10
@@ -169,6 +176,7 @@ VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
                         db "r-Mindset         320x200 / 16-color    (doubled pixels)",13,10
                         db "s-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
                         db "$"
+%endif
 
                         ; NOTE: Video modes using the VGA artwork are grouped together.
                         ; NOTE: There is no need to explicitly reserve letters for hypothetical future video modes
