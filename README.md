@@ -3,11 +3,103 @@ Planet X3 Open Source Edition
 
 This is the game engine of Planet X3, a real time strategy game originally written for MS-DOS compatible computers.
 
-The version contained in this source code repository is written in 8086 assembly language and is thus only suitable for IBM PCs and similar platforms.
+The version contained in this source code repository is written in 8086 assembly language and supports IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad, and the **1984 Mindset Personal Computer**.
 
 See `assets/manual.txt` for the engine manual.
 
 Further information, especially concerning the build process, can be found in the accompanying wiki.
+
+1984 Mindset Personal Computer Port
+-----------------------------------
+
+This fork adds native support for the **1984 Mindset Personal Computer** (Intel 80186 @ 6 MHz, MS-DOS 2.x, 256 KiB conventional RAM + 32 KiB VRAM, custom VLSI Display Processor + Graphics Coprocessor, and i8042 Custom Sound Processor + optional Stereo Sound Module), while preserving full compatibility with all existing IBM PC / DOSBox video and audio modes.
+
+### Quick Start on Mindset
+
+* **Stock 256 KiB Mindset (TDY artwork + Mindset CSP audio, ~174 KiB game RAM):**
+  ```
+  px3_ose /vr /ak
+  ```
+* **Full-resolution 320×200×16 VGA artwork + Mindset CSP audio (~222 KiB game RAM):**
+  ```
+  px3_ose /vs /ak
+  ```
+* Add `/g` for grayscale palette output on monochrome TVs/monitors.
+
+### Video Modes (`src/video/mindset.s`)
+
+| Option | Mode | Artwork | Total Game RAM | Notes |
+| :---: | --- | --- | ---: | --- |
+| `/vr` | Mindset 320×200 / 16-color (doubled pixels) | `*.TDY` + `FONT.VGA` | ~174 KiB | Recommended for stock 256 KiB Mindset & 360 KB floppies |
+| `/vs` | Mindset 320×200 / 16-color | `*.VGA` + `FONT.VGA` | ~222 KiB | Full-res 320×200 tiles; fits clean 256 KiB DOS or 384/512 KiB |
+
+* Uses native Mindset Mode 2 (`INT EFh, AH=00h, AL=02h`, linear 4bpp framebuffer at `B800:0000`, 160 bytes/row).
+* Programs both Monitor RGBI (`bits 15..12`) and 512-color TV/analog BGR (`bits 8..0`) palette registers via `INT EFh, AH=0Ah`, with `/g` grayscale support.
+* Strictly keeps all VRAM writes within bytes `0..31999`, protecting Mindset's Graphics Coprocessor (GCP) mailbox at `B800:7D00..7FFF` (`BFD00h..BFFFFh`).
+
+### Audio Driver (`src/audio/tnd_mindset.s`)
+
+* Select **`k-Mindset CSP`** (`/ak`) in the audio menu.
+* Uses Mindset ROM BIOS `INT EEh` (`AH=24h` Set Sound Mode, `AH=25h` Set Sound Registers, `AH=27h` Stereo Module Check) with dirty-bitmask batching (one BIOS call per tick) and full-scale `0xFF` TDM linear volumes.
+* Supports **both** music formats transparently:
+  * **Existing `T_*.BIN` (`DEVICE_TANDY = 2`)**: emulates SN76489 Tones 1–3 on on-board CSP Mode 1 Voices 1–3 and Noise + stereo fill on the optional Slot 0 Stereo Sound Module (Mode 2), with mono percussion fallback on Voice 4.
+  * **Native Mindset CSP (`DEVICE_MINDSET_CSP = 4`)**: plays 1–6 dedicated CSP streams plus 22 virtual CSP registers (`$D8..$ED`) for hardware AM/FM/FM-ramp/Attack-Decay and Mode 2 Noise & Sine-Address Masks, with automatic mono Voice 4 fallback when no Stereo Module is installed.
+* Routes all game sound effects (`SOUNDS.BIN`) to on-board CSP Voice 4 with LPF-aware high-pitch octave folding (`> 2.5 kHz`) so lasers and beeps stay clear through the analog reconstruction low-pass filter.
+
+### System Compatibility
+
+* Safe ROM detection (`detect_mindset`) verifies distinct non-`IRET` ROM vectors (`>= F000h`) at `INT EEh`/`INT EFh` and `GET BUFFER INFO` (`BX == 0B800h`) before enabling Mindset hooks.
+* Uses Mindset's `INT 1Ch` + `INT EEh AH=34h/35h` system timer at 400 Hz (divided by alternating 5/6 → **72.73 Hz**, matching the PC's 72.83 Hz) and a 16-bit Galois LFSR + timer tick PRNG instead of IBM PC 8253/8259/PPI/CGA I/O ports (`20h`, `40h`, `42h`, `43h`, `61h`, `3D9h`), which are trapped on Mindset.
+
+Mindset Audio Tools (`tools/`)
+------------------------------
+
+Two zero-dependency Python 3 tools are included for authoring and previewing Mindset CSP audio (including compatibility with [Mindset_MiSTer](https://github.com/thePublicer/Mindset_MiSTer)'s `rtl/mindset_sound.sv`):
+
+### 1. Native Mindset CSP Music Converter (`tools/mid2csp.py`)
+
+Converts Standard MIDI (`.mid`) files or existing Planet X3 `T_*.BIN` tracks into native 6-voice `DEVICE_MINDSET_CSP = 4` `.bin` files (drop-in replacements for `T_*.BIN` on Mindset), with built-in **3-pass lossless `soundsys.s` pattern compression** (`$D3`/`$FD`/`$D7`/`$FC`) and byte-exact verification to stay well under the 32 KiB `ssy_mus_data_size` buffer:
+
+```bash
+# Convert a MIDI file to a ZX7-compressed 6-voice native Mindset CSP track
+python3 tools/mid2csp.py song.mid --zx7 -o T_MUS01.BIN
+
+# Compact 4-stream mode (3 on-board voices + percussion) for very long songs
+python3 tools/mid2csp.py song.mid --streams 4 --zx7 -o T_MUS01.BIN
+
+# Upgrade an existing Planet X3 T_*.BIN track to 6-voice native Mindset CSP
+python3 tools/mid2csp.py T_MENU.BIN --zx7 -o T_MENU_CSP.BIN
+
+# Generate a built-in 6-voice Mindset CSP showcase demo track
+python3 tools/mid2csp.py --demo --zx7 -o demo_csp.bin
+```
+
+### 2. Offline Mindset CSP & DAC/LPF WAV Simulator (`tools/mindset_csp_sim.py`)
+
+Simulates Mindset's Mode 1/2 CSP chips, the exact `src/audio/tnd_mindset.s` register translation, and `Mindset_MiSTer` `rtl/mindset_sound.sv`'s multiplying DAC + 4-pole analog reconstruction LPF, rendering 16-bit stereo PCM `.wav` previews (transparently decompressing ZX7 files when `z88dk-dzx7` is on `PATH`):
+
+```bash
+# Preview a T_*.BIN or native CSP track with Mindset_MiSTer's exact 4-pole LPF
+python3 tools/mindset_csp_sim.py demo_csp.bin --lpf mister -o preview_mister.wav
+
+# A/B compare against a brighter LPF cutoff (>>>4) or stock mono Mindset
+python3 tools/mindset_csp_sim.py demo_csp.bin --lpf bright -o preview_bright.wav
+python3 tools/mindset_csp_sim.py demo_csp.bin --mono -o preview_mono.wav
+
+# Preview SFX index N from SOUNDS.BIN
+python3 tools/mindset_csp_sim.py SOUNDS.BIN --sfx 4 -o sfx_laser.wav
+```
+
+Building
+--------
+
+Requires `yasm`, `upx` (`upx-ucl`), `z88dk-zx7`/`z88dk-dzx7`, `mtools`, and `dos2unix`:
+
+```bash
+make build/px3_ose.com
+```
+
+This produces the uncompressed `build/game_rel.com` and UPX-packed `build/px3_ose.com`.
 
 License
 -------
