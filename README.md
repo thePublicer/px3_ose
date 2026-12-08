@@ -108,18 +108,30 @@ python3 tools/mindset_csp_sim.py SOUNDS.BIN --sfx 4 -o sfx_laser.wav
 Building
 --------
 
-Requires `yasm`, `upx` (`upx-ucl`), `z88dk-zx7`/`z88dk-dzx7`, `mtools`, and `dos2unix`:
+Requires `yasm`, `upx` (`upx-ucl`), `z88dk-zx7`/`z88dk-dzx7`, `mtools`, `dos2unix`, and `python3`:
 
 ```bash
-# Universal build (all IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad + 1984 Mindset)
+# Universal executable only (all IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad + 1984 Mindset)
 make build/px3_ose.com
 
-# Mindset-only build (strips non-Mindset video/audio drivers & uses native Intel 80186 opcodes)
-make mindset
+# Mindset-only executable (strips non-Mindset video/audio drivers & uses native Intel 80186 opcodes)
+make mindset                 # or: make MINDSET_ONLY=1
+
+# Mindset-only build WITH game assets (requires Planet X3 assets in assets/)
+make px3_mindset             # or: make mindset_full  /  make MINDSET_ONLY=1 px3_full
+
+# Optional asset build customizations:
+make px3_mindset MINDSET_GFX=mnd MND_FLAGS=--dither   # bundle only dithered 4bpp *.MND graphics
+make px3_mindset MINDSET_GFX=tdy                      # bundle only doubled-pixel *.TDY graphics
+make mindset_assets                                   # compress/convert Mindset assets only (no images)
 ```
 
 * `make build/px3_ose.com` produces `build/game_rel.com` (~61.1 KiB) and UPX-packed `build/px3_ose.com` (~26.8 KiB).
 * `make mindset` (`-D MINDSET_ONLY=1`) produces `build/game_mnd.com` (~44.6 KiB) and UPX-packed `build/px3_mnd.com` (~17.8 KiB), saving **~16.1 KiB of conventional RAM** on a stock 256 KiB Mindset M1001.
+* `make px3_mindset` (or `make MINDSET_ONLY=1 px3_full`) builds `build/px3_mnd.com` and **only** the game assets needed by Mindset — automatically converting `assets/*.vga` into 32 KiB 4bpp `build/assets/*.mnd` via `tools/vga2mnd.py` (or compressing pre-built `assets/*.mnd` if present) and skipping all CGA/CMP/CG2/CGT/VGA/AdLib/PC-Speaker/MIDI assets. Outputs:
+  * `build/mindset/` — ready-to-copy directory containing `px3_mnd.com`, `manual.txt`, `maplist.bin`, `*.mnd`/`*.tdy` graphics, `t_*.bin` music, `map00..13.map`, `tiledat1..3.dat`, `mirrors1..3.dat`, `font.vga`, and `sounds.bin`.
+  * `build/mindset_360.img` — single native 360 KiB 5.25" Mindset floppy disk image.
+  * `build/mindset_720.img` — 720 KiB floppy disk image.
 
 License
 -------

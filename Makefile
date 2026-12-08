@@ -1,6 +1,14 @@
 
 UPX ?= upx
 ZX7 ?= z88dk-zx7
+PYTHON3 ?= python3
+
+# Set MINDSET_ONLY=1 to build only the 1984 Mindset version (executable, assets, and disk images).
+# MINDSET_GFX controls which Mindset artwork formats are bundled: both (default), mnd, or tdy.
+# MND_FLAGS passes extra flags to tools/vga2mnd.py (e.g. MND_FLAGS=--dither).
+MINDSET_ONLY ?= 0
+MINDSET_GFX ?= both
+MND_FLAGS ?=
 
 SRC := src/3rdparty/*.s src/audio/*.s src/compat/*.s src/maingame/*.s src/system/*.s src/video/*.s
 
@@ -19,6 +27,7 @@ MUSIC_MIDI := $(MUSIC_MT32) $(MUSIC_SC55)
 
 TILEDESC := tiledat1.dat tiledat2.dat tiledat3.dat mirrors1.dat mirrors2.dat mirrors3.dat
 FONTS := font.cga font.cmp font.vga font.cgt
+FONT_MINDSET := font.vga
 SOUND := sounds.bin
 
 # get most recent tag, suffix with distance from current commit and commit hash if the tag is not on HEAD
@@ -31,7 +40,7 @@ GIT_MODIFIED = "'$(shell git diff --quiet HEAD src/* || echo " + mods")'"
 
 # synthesize a time stamp from the HEAD commit's author date and the version number (i.e. most recent tag) interpreted as time of day
 # this time stamp will be used for all files on all generated disk images
-GIT_TIME_FROM_TAG = $(shell git describe --abbrev=0 | sed -rE -e 's/^([0-9])\./0\1./' -e 's/\.([0-9])\./.0\1./' -e 's/\.([0-9])$$/.0\1/' -e 's/\./:/g')
+GIT_TIME_FROM_TAG = $(shell (git describe --abbrev=0 2>/dev/null || echo 00:00:00) | sed -rE -e 's/^([0-9])\./0\1./' -e 's/\.([0-9])\./.0\1./' -e 's/\.([0-9])$$/.0\1/' -e 's/\./:/g')
 DATE_ISO = $(shell git show -s --format=%cs)T$(GIT_TIME_FROM_TAG)+00:00
 DATE_UNIX = $(shell date -d $(DATE_ISO) +%s)
 
@@ -41,6 +50,12 @@ YASM_FLAGS_MINDSET := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maing
 
 # environment variables for mtools: no long file names, fixed time stamps, fixed time zone
 MCOPYOPTS := MTOOLS_NO_VFAT=1 SOURCE_DATE_EPOCH=$(DATE_UNIX) TZ=UTC
+
+ifeq ($(MINDSET_ONLY),1)
+default_target: mindset
+else
+default_target: build/px3_ose.com
+endif
 
 build/px3_ose.com: build/game_rel.com
 	rm -f build/px3_ose.com
@@ -65,13 +80,31 @@ build/game_mnd.com: Makefile $(SRC)
 
 # game assets
 
+ifeq ($(MINDSET_ONLY),1)
+assets: assets_mindset
+else
 assets: graphics maps music tiledesc fonts sound build/assets/manual.txt
+endif
 
 # engine manual with CRLF line endings
 
 build/assets/manual.txt: assets/manual.txt
+	mkdir -p build/assets
 	dos2unix -n $< $@
 	unix2dos $@ $@
+
+# Mindset 4bpp .MND assets: compress pre-built assets/*.mnd if present,
+# otherwise auto-convert from assets/*.vga via tools/vga2mnd.py
+
+build/assets/%.mnd: assets/%.mnd
+	mkdir -p build/assets
+	$(ZX7) -f $< $@
+
+build/assets/%.mnd: assets/%.vga tools/vga2mnd.py
+	mkdir -p build/assets
+	$(PYTHON3) tools/vga2mnd.py $< $(MND_FLAGS) -o $@.raw
+	$(ZX7) -f $@.raw $@
+	rm -f $@.raw
 
 # generic build rule for ZX7 compressed files
 
@@ -111,6 +144,8 @@ TILES_CGA := tile1.cga tile2.cga tile3.cga
 SCREENS_CGA := menu.cga screen1.cga
 TILES_TDY := tile1.tdy tile2.tdy tile3.tdy
 SCREENS_TDY := menu.tdy screen1.tdy
+TILES_MND := tile1.mnd tile2.mnd tile3.mnd
+SCREENS_MND := menu.mnd screen1.mnd
 TILES_CMP := tile1.cmp tile2.cmp tile3.cmp
 SCREENS_CMP := menu.cmp screen1.cmp
 TILES_CG2 := tile1.cg2 tile2.cg2 tile3.cg2
@@ -120,11 +155,23 @@ SCREENS_CGT := menu.cgt screen1.cgt
 TILES_ALL := $(TILES_VGA) $(TILES_CGA) $(TILES_TDY) $(TILES_CMP) $(TILES_CG2) $(TILES_CGT)
 SCREENS_ALL := $(SCREENS_VGA) $(SCREENS_CGA) $(SCREENS_TDY) $(SCREENS_CMP) $(SCREENS_CGT)
 
+ifeq ($(MINDSET_GFX),tdy)
+MINDSET_GFX_FILES := $(TILES_TDY) $(SCREENS_TDY)
+else ifeq ($(MINDSET_GFX),mnd)
+MINDSET_GFX_FILES := $(TILES_MND) $(SCREENS_MND)
+else
+MINDSET_GFX_FILES := $(TILES_MND) $(SCREENS_MND) $(TILES_TDY) $(SCREENS_TDY)
+endif
+
+MINDSET_ASSETS := $(MINDSET_GFX_FILES) $(MUSIC_TANDY) $(MAPS) $(TILEDESC) $(FONT_MINDSET) $(SOUND)
+
 graphics_320x200_vga: $(addprefix build/assets/, $(TILES_VGA) $(SCREENS_VGA))
 
 graphics_320x200_cga: $(addprefix build/assets/, $(TILES_CGA) $(SCREENS_CGA))
 
 graphics_160x200_tdy: $(addprefix build/assets/, $(TILES_TDY) $(SCREENS_TDY))
+
+graphics_320x200_mnd: $(addprefix build/assets/, $(TILES_MND) $(SCREENS_MND))
 
 graphics_160x200_cmp: $(addprefix build/assets/, $(TILES_CMP) $(SCREENS_CMP))
 
@@ -140,7 +187,42 @@ tiledesc: $(addprefix build/assets/, $(TILEDESC))
 
 fonts: $(addprefix build/assets/, $(FONTS))
 
+# Mindset-only game assets (skips CGA/CMP/CG2/CGT/VGA/AdLib/Speaker/MIDI)
+
+assets_mindset mindset_assets: $(addprefix build/assets/, $(MINDSET_ASSETS)) build/assets/manual.txt
+
+ifeq ($(MINDSET_ONLY),1)
+px3_full: px3_mindset
+else
 px3_full: build/full_720.img build/midi_720.img build/1st_360.img build/2nd_360.img build/midi_360.img build/full1440.img build/full1200.img
+endif
+
+# Mindset-only full package (binary + Mindset assets: ready-to-copy dir + 360K & 720K disk images)
+px3_mindset mindset_full: mindset_dir build/mindset_360.img build/mindset_720.img
+
+mindset_dir: assets_mindset build/px3_mnd.com
+	rm -rf build/mindset
+	mkdir -p build/mindset
+	cp build/px3_mnd.com build/mindset/px3_mnd.com
+	cp build/assets/manual.txt build/mindset/manual.txt
+	cp assets/maplist.bin build/mindset/maplist.bin
+	set -e; $(foreach file,$(MINDSET_ASSETS),cp build/assets/$(file) build/mindset/$(file);)
+
+build/mindset_360.img: assets_mindset build/px3_mnd.com
+	rm -f $@
+	mformat -i $@ -C -f 360 -v "PX3-MND" -N "8B03360D"
+	$(MCOPYOPTS) mcopy -i $@ build/px3_mnd.com ::px3_mnd.com
+	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
+	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
+	set -e; $(foreach file,$(MINDSET_ASSETS),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
+
+build/mindset_720.img: assets_mindset build/px3_mnd.com
+	rm -f $@
+	mformat -i $@ -C -f 720 -v "PX3-MND" -N "8B03720D"
+	$(MCOPYOPTS) mcopy -i $@ build/px3_mnd.com ::px3_mnd.com
+	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
+	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
+	set -e; $(foreach file,$(MINDSET_ASSETS),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
 # - set serial number with -N
 # - TODO: set boot sector with -B
@@ -214,19 +296,24 @@ build/full1200.img: assets build/px3_ose.com
 	$(foreach file,$(SOUND),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 	$(foreach file,$(MUSIC_MIDI),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
-.PHONY: clean mindset dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
+.PHONY: default_target clean mindset assets_mindset mindset_assets px3_mindset mindset_full mindset_dir graphics_320x200_mnd dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
 
 clean:
 	rm -f build/map.txt build/map_mnd.txt
 	rm -f build/*.img
 	rm -f build/*.com
-	rm build/assets/*.bin
-	rm build/assets/*.map
-	rm build/assets/*.cg2
-	rm build/assets/*.cga
-	rm build/assets/*.cgt
-	rm build/assets/*.cmp
-	rm build/assets/*.vga
+	rm -rf build/mindset
+	rm -f build/assets/*.bin
+	rm -f build/assets/*.dat
+	rm -f build/assets/*.map
+	rm -f build/assets/*.cg2
+	rm -f build/assets/*.cga
+	rm -f build/assets/*.cgt
+	rm -f build/assets/*.cmp
+	rm -f build/assets/*.tdy
+	rm -f build/assets/*.mnd
+	rm -f build/assets/*.vga
+	rm -f build/assets/manual.txt
 
 dosbox_vga: px3_full
 	dosbox -conf dosbox/vga.conf
