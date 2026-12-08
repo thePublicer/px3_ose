@@ -948,6 +948,114 @@ mode_vars_pc1512:
 
 ;----------------------------------------
 
+align   2
+mode_vars_mindset_tdy:
+
+.video_hw_needed        dw      VIDEO_HW_MINDSET
+.VIDEO_SEG              dw      0b800h  ; Segment for video output
+
+; colors for GUI elements
+.font_bg_black          dw      0
+.font_bg_norm           dw      1
+.font_bg_norm_bright    dw      9
+.font_bg_alt            dw      4
+.font_bg_alt_bright     dw      12
+.font_bg_frame          dw      0
+.radar_color_hydro      dw      1
+.radar_color_thermal    dw      12
+.radar_color_osc        dw      8
+.radar_color_metal      dw      14
+.radar_color_marker     dw      15
+.radar_color_frame      dw      15
+
+.stride_tile            dw      8
+.framebuf_size          dw      16384
+.font_size              dw      305
+.tileset_size           dw      16384
+.tileseg_paragraphs     dw      800h
+.tile_offset_shift_val  dw      1
+.tile_row_offset        dw      2560
+
+.fadestep_chunks        dw      (4000h / FADESTEPS)     ; FADESTEP chunks totaling 16 KiB TDY screen
+.lfsr_tap_bits          dw      0010000000010101B       ; optimal 2^14 tap bits are 14,5,3,1
+
+.file_exts              db      "VGATDYTDYTDY"
+
+.plot_cursor            dw      plot_cursor_mindset
+.plot_cursor_big        dw      plot_cursor_big_mindset
+.i_plot_tile            dw      i_plot_tile_mindset
+.plot_string            dw      plot_string_mindset
+.plot_string_color      dw      plot_string_color_mindset
+.plot8pix               dw      plot8pix_mtdy
+.scroll_up              dw      scroll_up_mindset
+.clear_rect             dw      clear_rect_mindset
+.clear_rect_white       dw      clear_rect_white_mindset
+.calc_screen_offset     dw      calc_screen_offset_mindset
+.mode_specific_entry    dw      dummy_func
+.mode_specific_string   dw      menu_string_fixed_palette
+.set_video_mode         dw      set_video_mode_mindset_tdy
+.restore_old_mode       dw      restore_old_mode_generic
+
+.converting_sys_to_vid_movsb    dw      emulate_movsb_to_tdy_on_mindset
+.convert_tiles          dw      convert_tiles_mindset_tdy
+.convert_screen         dw      dummy_func
+
+;----------------------------------------
+
+align   2
+mode_vars_mindset:
+
+.video_hw_needed        dw      VIDEO_HW_MINDSET
+.VIDEO_SEG              dw      0b800h  ; Segment for video output
+
+; colors for GUI elements
+.font_bg_black          dw      0
+.font_bg_norm           dw      1
+.font_bg_norm_bright    dw      9
+.font_bg_alt            dw      4
+.font_bg_alt_bright     dw      12
+.font_bg_frame          dw      8
+.radar_color_hydro      dw      1
+.radar_color_thermal    dw      12
+.radar_color_osc        dw      8
+.radar_color_metal      dw      14
+.radar_color_marker     dw      15
+.radar_color_frame      dw      15
+
+.stride_tile            dw      8
+.framebuf_size          dw      64000
+.font_size              dw      305
+.tileset_size           dw      65535   ; we cannot get closer to 64 KiB
+.tileseg_paragraphs     dw      800h
+.tile_offset_shift_val  dw      1
+.tile_row_offset        dw      2560
+
+.fadestep_chunks        dw      (10000h / FADESTEPS)    ; FADESTEP chunks totaling VGA RAM size
+.lfsr_tap_bits          dw      1101000000001000B       ; optimal 2^16 tap bits are 16,15,13,4
+
+.file_exts              db      "VGAVGAVGAVGA"
+
+.plot_cursor            dw      plot_cursor_mindset
+.plot_cursor_big        dw      plot_cursor_big_mindset
+.i_plot_tile            dw      i_plot_tile_mindset
+.plot_string            dw      plot_string_mindset
+.plot_string_color      dw      plot_string_color_mindset
+.plot8pix               dw      plot8pix_mtdy
+.scroll_up              dw      scroll_up_mindset
+.clear_rect             dw      clear_rect_mindset
+.clear_rect_white       dw      clear_rect_white_mindset
+.calc_screen_offset     dw      calc_screen_offset_mindset
+.mode_specific_entry    dw      dummy_func
+.mode_specific_string   dw      menu_string_transparency_n_a
+.set_video_mode         dw      set_video_mode_mindset
+.restore_old_mode       dw      restore_old_mode_generic
+
+.converting_sys_to_vid_movsb    dw      emulate_movsb_to_vga_on_mindset
+.convert_tiles          dw      convert_tiles_mindset_vga
+.convert_screen         dw      dummy_func
+
+;----------------------------------------
+
 ; description:
 ;       Copy block of mode-specific variables to mode_vars.
 ; parameters:
@@ -1161,6 +1269,22 @@ music_mode_vars_mt32:
 .ssy_uses_lpt           db      0
 .ssy_default_music_on   db      1
 .ssy_file_name_marker   db      'M'
+
+;----------------------------------------
+
+align   2
+music_mode_vars_mindset:
+.ssy_seg_paragraphs     dw      860h    ; 32768 + 1536 bytes
+.ssy_mus_data_size      dw      32768
+.ssy_base_port          dw      0
+.ssy_wr                 dw      mindset_out_c0_emu
+.ssy_device_init_func   dw      mindset_csp_init
+.ssy_device_shut        dw      mindset_csp_shut
+.ssy_device_isr         dw      dummy_func
+.ssy_init_in_menu       dw      dummy_func
+.ssy_uses_lpt           db      0
+.ssy_default_music_on   db      1
+.ssy_file_name_marker   db      'T'
 
 ;----------------------------------------
 

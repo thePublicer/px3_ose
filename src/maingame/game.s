@@ -632,11 +632,14 @@ CLEAR_ALL_UNIT_VARIABLES:
         ret
 ; block 3
 RESET_KEYBOARD_REPEAT_RATE:
+        cmp     byte [cs:is_mindset],1
+        je      .skip
         mov     ah,03
         mov     al,00
 ;        mov     bh,0                    ; lowest delay
 ;        mov     bl,017h                 ; 4 characters a second
         int     16h
+.skip:
         ret
 
 BROWSE_GET_TILE:
@@ -2414,6 +2417,8 @@ PLOT_UNIT_ON_MAP:
 RANDOM_NUMBER_GENERATOR:
         ; generates random number using the system timer, leaves a
         ; 16-bit result in ax.
+        cmp     byte [cs:is_mindset],1
+        je      .mindset_rng
         mov     al,00000110b            ; Channel 0, Latch Counter, Square Wave, Binary
         out     43h,al                  ; Tell timer about it
         in      al,40h                  ; Get LSB of timer counter
@@ -2421,6 +2426,17 @@ RANDOM_NUMBER_GENERATOR:
         in      al,40h                  ; Get MSB of timer counter
         xchg    ah,al                   ; Put things in the right order
         ret
+.mindset_rng:
+        mov     ax,word [cs:mindset_rng_state]
+        shr     ax,1
+        jnc     .no_tap
+        xor     ax,0b400h               ; maximal-length 16-bit Galois LFSR
+.no_tap:
+        mov     word [cs:mindset_rng_state],ax
+        xor     ax,word [cs:mindset_rng_tick]
+        add     ax,word [cs:handler_ticks]
+        ret
+mindset_rng_state       dw      0ace1h
 
 ; The following routine looks at temporary variable TEMP_A to see what item
 ; is requesting to be built, checks if resources are available, reduces inventory

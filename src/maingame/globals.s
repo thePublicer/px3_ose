@@ -127,6 +127,8 @@ video_hw                dw 0    ; stores bit flags for detected video hardware
 cga_color_override      db 0    ; requested value for the one freely selectable CGA color
 maplist_loaded          db 0    ; has there been an attempt to load maplist.bin?
 active_track            db 0    ; the music track most recently passed to m_loadmusic
+is_mindset              db 0    ; 1 if running on a 1984 Mindset Personal Computer
+mindset_has_stereo      db 0    ; 1 if Mindset Stereo Sound Module is installed
 
 VIDEO_HW_VGA            equ     1b
 VIDEO_HW_EGA            equ     10b
@@ -138,13 +140,14 @@ VIDEO_HW_CGA_LIKE       equ     1000000b
 VIDEO_HW_MCGA           equ     10000000b
 VIDEO_HW_EGA128         equ     100000000b
 VIDEO_HW_EGA256         equ     1000000000b
+VIDEO_HW_MINDSET        equ     10000000000b
 
 VIDEO_HW_CGA_OR_BETTER  equ     VIDEO_HW_CGA_LIKE | VIDEO_HW_PCJR_OR_TANDY | VIDEO_HW_TANDY | VIDEO_HW_ETGA | VIDEO_HW_EGA | VIDEO_HW_VGA
 VIDEO_HW_PCJR_OR_BETTER equ     VIDEO_HW_PCJR_OR_TANDY | VIDEO_HW_TANDY | VIDEO_HW_ETGA
 VIDEO_HW_COMPOSITE      equ     VIDEO_HW_CGA_LIKE | VIDEO_HW_PCJR_OR_BETTER
 
 
-VIDEOMENU               db "aq",10,"Choose Video Mode: (/v)",13,10
+VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
                         db "-----------------------",13,10
                         db "a-CGA Monochrome  640x200 / 2-color",13,10
                         db "b-Hercules        640x300 / 2-color",13,10
@@ -163,6 +166,8 @@ VIDEOMENU               db "aq",10,"Choose Video Mode: (/v)",13,10
                         db "o-EGA (128k)      640x200 / 16-color    (accelerated)",13,10
                         db "p-ATI-GS          640x200 / 16-color",13,10
                         db "q-Amstrad PC1512  640x200 / 16-color",13,10
+                        db "r-Mindset         320x200 / 16-color    (doubled pixels)",13,10
+                        db "s-Mindset         320x200 / 16-color",13,10
                         db "$"
 
                         ; NOTE: Video modes using the VGA artwork are grouped together.

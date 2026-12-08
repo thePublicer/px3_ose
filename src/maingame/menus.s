@@ -292,9 +292,12 @@ ROTATE_CGA_PALETTE:
         .is_gray:
         ; Now use CGA hardware to show low and high intensity as appropriate
         ; This does nothing on VGA which is why we use BIOS before this.
+        cmp     byte [cs:is_mindset],1
+        je      .skip_cga_port
         shl     al,4                    ; shift pal. & inten. bits into place
         mov     dx,03d9h                ; CGA color select register
         out     dx,al
+.skip_cga_port:
         pop     dx,ax
         ret
 

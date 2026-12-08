@@ -207,7 +207,10 @@ ssy_init:
 ssy_shut:
 
         call    ssy_music_stop
-
+        cmp     byte [cs:is_mindset],1
+        jne     .done
+        call    mindset_csp_shut
+.done:
         ret
 
 
@@ -544,6 +547,13 @@ _ss_ti_add_effects:
 
 _ss_ti_speaker_output:
 
+        cmp     byte [cs:is_mindset],1
+        jne     _ss_ti_speaker_pc
+        call    mindset_csp_sfx_update
+        jmp     _ss_ti_speaker_done
+
+_ss_ti_speaker_pc:
+
         mov     al,byte [SSY_PCSPE_ENABLE]
         or      al,al
         jne     _ss_ti_speaker_en
@@ -760,6 +770,10 @@ _ss_ti_jump_table:
 
 ssy_pcspe_init:
 
+        cmp     byte [cs:is_mindset],1
+        jne     .pc_init
+        tcall   mindset_csp_init
+.pc_init:
         mov     al,0b6h
         out     043h,al
 
@@ -769,6 +783,10 @@ ssy_pcspe_init:
 
 ssy_pcspe_shut:
 
+        cmp     byte [cs:is_mindset],1
+        jne     .pc_shut
+        tcall   mindset_csp_shut_sfx
+.pc_shut:
         in      al,061h
         and     al,0FCh
         out     061h,al
@@ -920,6 +938,7 @@ ssy_tndlpt_write:
 
 %include "tnd_cms.s"
 %include "tnd_cmslpt.s"
+%include "tnd_mindset.s"
 
 
 ;------------------------------------------------------------------------------
