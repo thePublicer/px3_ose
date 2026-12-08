@@ -62,6 +62,7 @@ DEVICE_NONE             equ 0
 DEVICE_SPEAKER          equ 1
 DEVICE_TANDY            equ 2
 DEVICE_ADLIB            equ 3
+DEVICE_MINDSET_CSP      equ 4
 
 PP_NOT_STROBE           equ 001h
 PP_NOT_AUTOFD           equ 002h
@@ -270,11 +271,33 @@ _ssy_set_device:
 .L1:
 
         cmp     al,DEVICE_TANDY
-        jne     .L2
+        jne     .L1b
 
         mov     ax,ssy_tandy_init
         mov     bx,ssy_tandy_shut
         mov     cx,ssy_tandy_update
+        jmp     _ss_mp_set_device
+
+.L1b:
+
+        cmp     al,DEVICE_MINDSET_CSP
+        jne     .L1c
+
+        mov     ax,ssy_mindset_csp_init
+        mov     bx,mindset_csp_shut
+        mov     cx,ssy_mindset_csp_update
+        jmp     _ss_mp_set_device
+
+.L1c:
+
+        cmp     al,DEVICE_NONE
+        jne     .L2
+        cmp     byte [cs:is_mindset],1
+        jne     .L2
+
+        mov     ax,ssy_pcspe_init
+        mov     bx,mindset_csp_shut
+        mov     cx,dummy_func
         jmp     _ss_mp_set_device
 
 .L2:

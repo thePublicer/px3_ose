@@ -18,28 +18,100 @@
 ;
 ; 1984 Mindset Personal Computer Custom Sound Processor (CSP) audio driver.
 ;
+; Hardware (Intel i8042 @ 12.000 MHz + multiplying DAC + analog LPF):
+;   On-board CSP (I/O 82A0h-82A3h) & optional Stereo Module (Slot 0 8080h-80BFh)
+;   drive P1 (8-bit signed waveform, 80h center) * P2 (8-bit linear volume 0..FFh)
+;   via ~9.6 kHz time-division multiplexing (TDM) followed by an analog low-pass
+;   reconstruction filter. Because TDM averages voice time slices rather than
+;   summing digitally, full-scale P2 = FFh per voice cannot clip.
+;
 ; Uses Mindset ROM BIOS INT EEh sound commands:
 ;   AH=24h: SET SOUND MODE      (AL=1 on-board, 2 stereo, 3 both; BL=1/2/4/8)
 ;   AH=25h: SET SOUND REGISTERS (AL=1/2/3, BX=on-board mask, CX=stereo mask, ES:SI=table)
 ;
+; Supports BOTH:
+;   1. DEVICE_TANDY (header byte 2, T_*.BIN): SN76489 emulation via mindset_out_c0_emu
+;   2. DEVICE_MINDSET_CSP (header byte 4): Native 6-voice CSP music with hardware
+;      AM/FM/FM-ramp/Attack-Decay (on-board Mode 1) and Noise/Sine-Mask timbres
+;      (stereo Mode 2), with automatic mono Voice 4 fallback when Stereo is absent.
+;
 ; Voice allocation:
 ;   On-board CSP (Mode 1, 4 voices, count = Hz * 6.5536):
-;     Voice 1..3: Tandy SN76489 tone channels 1..3
-;     Voice 4:    Game SFX / PC Speaker emulation (and mono percussion fallback)
+;     Voice 1..3: Tandy Tones 1..3  / Native CSP Streams 1..3
+;     Voice 4:    Game SFX / PC Speaker emulation (plus mono Stream 4 / percussion fallback)
 ;   Optional Stereo Sound Module CSP (Mode 2, 3 voices + noise/wave masks, count = Hz * 8.0282):
-;     Voice 1:    Tandy SN76489 noise channel (hardware noise/sine mask)
-;     Voice 2..3: Stereo accompaniment for Tandy tone channels 2..3
+;     Voice 1:    Tandy Noise (hardware noise/sine mask) / Native CSP Stream 4
+;     Voice 2..3: Stereo Tones 2..3 fill / Native CSP Streams 5..6
 
-; SN76489 attenuation (0=loudest .. 15=silent, 2 dB/step) -> linear CSP volume (0..192)
+; Full-scale SN76489 2 dB/step attenuation (0=loudest .. 15=silent) -> linear CSP volume (0..255).
+; Native DEVICE_MINDSET_CSP indexes this table as [15 - vol] (vol 0=silent .. 15=loudest).
 mindset_vol_lut:
-        db      0c0h, 098h, 079h, 060h, 04ch, 03ch, 030h, 026h
-        db      01eh, 018h, 013h, 00fh, 00ch, 009h, 007h, 000h
+        db      0ffh, 0cbh, 0a1h, 080h, 066h, 051h, 040h, 033h
+        db      029h, 020h, 01ah, 014h, 010h, 00dh, 00ah, 000h
 
-; Mindset Mode 2 noise frequencies for SN76489 shift rates 0, 1, 2
+; Mindset Mode 2 noise frequencies for SN76489 shift rates 0, 1, 2 (within LPF passband)
 mindset_noise_freq_lut:
-        dw      14033   ; rate 0: high (~1748 Hz * 8.0282)
-        dw      7016    ; rate 1: mid  (~874 Hz  * 8.0282)
-        dw      3508    ; rate 2: low  (~437 Hz  * 8.0282)
+        dw      11200   ; rate 0: high (~1395 Hz * 8.0282, clear through LPF)
+        dw      5600    ; rate 1: mid  (~698 Hz  * 8.0282)
+        dw      2800    ; rate 2: low  (~349 Hz  * 8.0282)
+
+; Mono Mode 1 percussion fallback frequencies for SN76489 shift rates 0, 1, 2, 3
+mindset_mono_perc_lut:
+        dw      6200    ; rate 0: hi-hat / crisp tick (~946 Hz)
+        dw      3100    ; rate 1: snare mid (~473 Hz)
+        dw      1350    ; rate 2: kick / low tom (~206 Hz)
+        dw      2200    ; rate 3: tone3-coupled fallback (~336 Hz)
+
+; Virtual register map for DEVICE_MINDSET_CSP (SSY_CH_REGS[0..21] = $D8..$ED):
+; Each entry is 3 bytes: db csp_table_offset (0..25 on-board, 26..51 stereo), dw dirty_mask
+MINDSET_NATIVE_VREGS    equ     22
+mindset_vreg_map:
+        ; On-board CSP Mode 1 registers ($D8..$E3)
+        db      0
+        dw      0001h   ; 0  ($D8): On-board Mod Ctrl 1 (Attack/Decay enables)
+        db      1
+        dw      0002h   ; 1  ($D9): On-board Mod Ctrl 2 (AM/FM/FM-Ramp enables)
+        db      14
+        dw      0400h   ; 2  ($DA): On-board V1 Attack / AM freq
+        db      15
+        dw      0400h   ; 3  ($DB): On-board V1 Decay
+        db      16
+        dw      0800h   ; 4  ($DC): On-board V2 Attack / AM freq
+        db      17
+        dw      0800h   ; 5  ($DD): On-board V2 Decay
+        db      18
+        dw      1000h   ; 6  ($DE): On-board V3 Attack / AM freq
+        db      19
+        dw      1000h   ; 7  ($DF): On-board V3 Decay
+        db      22
+        dw      4000h   ; 8  ($E0): On-board V1 FM freq / ramp lo
+        db      23
+        dw      4000h   ; 9  ($E1): On-board V1 FM ramp hi
+        db      24
+        dw      8000h   ; 10 ($E2): On-board V2 FM freq / ramp lo
+        db      25
+        dw      8000h   ; 11 ($E3): On-board V2 FM ramp hi
+        ; Stereo Module CSP Mode 2 registers ($E4..$ED, offset +26)
+        db      26+0
+        dw      0001h   ; 12 ($E4): Stereo Mod Ctrl 1
+        db      26+1
+        dw      0002h   ; 13 ($E5): Stereo Mod Ctrl 2
+        db      26+8
+        dw      0020h   ; 14 ($E6): Stereo V1 Noise Mask
+        db      26+9
+        dw      0020h   ; 15 ($E7): Stereo V2 Noise Mask
+        db      26+20
+        dw      2000h   ; 16 ($E8): Stereo V1 Sine Address Mask (00h -> FFh pure sine)
+        db      26+21
+        dw      2000h   ; 17 ($E9): Stereo V2 Sine Address Mask (00h -> FFh pure sine)
+        db      26+22
+        dw      4000h   ; 18 ($EA): Stereo V1 FM freq / ramp lo
+        db      26+23
+        dw      4000h   ; 19 ($EB): Stereo V1 FM ramp hi
+        db      26+24
+        dw      8000h   ; 20 ($EC): Stereo V2 FM freq / ramp lo
+        db      26+25
+        dw      8000h   ; 21 ($ED): Stereo V2 FM ramp hi
 
 ; 52-byte shadow register table (26 bytes on-board CSP + 26 bytes stereo CSP)
 mindset_csp_regs:
@@ -53,10 +125,13 @@ mindset_tnd_first_byte   db 0
 mindset_t3_div           dw 0
 mindset_noise_mode       db 0
 mindset_noise_vol        db 0
+mindset_mono_v4_freq     dw 0
+mindset_mono_v4_vol      db 0
 
 ; description:
 ;       Initialize Mindset Custom Sound Processor(s) and mute all voices.
 ;       Safe no-op if not running on a Mindset computer.
+ssy_mindset_csp_init:
 mindset_csp_init:
         cmp     byte [cs:is_mindset],1
         jne     .ret_early
@@ -73,6 +148,8 @@ mindset_csp_init:
         mov     word [cs:mindset_t3_div],0
         mov     byte [cs:mindset_noise_mode],0
         mov     byte [cs:mindset_noise_vol],0
+        mov     word [cs:mindset_mono_v4_freq],0
+        mov     byte [cs:mindset_mono_v4_vol],0
 
         ; Set on-board CSP to Mode 1 (4 musical voices, independent linear volumes)
         mov     ax,2401h                ; AH=24h SET SOUND MODE, AL=1 on-board
@@ -102,25 +179,28 @@ mindset_csp_init:
         ret
 
 ; description:
-;       Silence all music voices on Mindset CSP (and SFX voice).
+;       Silence all music and SFX voices on Mindset CSP(s) and clear modulation regs.
 mindset_csp_shut:
         cmp     byte [cs:is_mindset],1
         jne     .ret_early
         push    ax,bx,cx,si,es
 
+        mov     word [cs:mindset_csp_regs+0],0  ; clear Mod Ctrl 1 & 2
         mov     byte [cs:mindset_csp_regs+10],0
         mov     byte [cs:mindset_csp_regs+11],0
         mov     byte [cs:mindset_csp_regs+12],0
         mov     byte [cs:mindset_csp_regs+13],0
         mov     byte [cs:mindset_noise_vol],0
-        or      word [cs:mindset_csp_dirty_main],03c0h
+        mov     byte [cs:mindset_mono_v4_vol],0
+        or      word [cs:mindset_csp_dirty_main],03c3h
 
         cmp     byte [cs:mindset_has_stereo],1
         jne     .do_flush
+        mov     word [cs:mindset_csp_stereo_regs+0],0
         mov     byte [cs:mindset_csp_stereo_regs+10],0
         mov     byte [cs:mindset_csp_stereo_regs+11],0
         mov     byte [cs:mindset_csp_stereo_regs+12],0
-        or      word [cs:mindset_csp_dirty_stereo],01c0h
+        or      word [cs:mindset_csp_dirty_stereo],01c3h
 
 .do_flush:
         call    mindset_csp_flush
@@ -179,6 +259,162 @@ mindset_csp_flush:
 .pop_done:
         pop     es,si,cx,bx,ax
 .done:
+        ret
+
+; description:
+;       Native DEVICE_MINDSET_CSP (header byte 4) tick update called from ssy_timer_isr.
+;       Assumes DS = SSY_SEG. Updates shadow registers only; mindset_csp_sfx_update flushes.
+;       Streams 1..3 -> On-board CSP Mode 1 Voices 1..3 (CH_PITCH_2 = direct Mode 1 count).
+;       Streams 4..6 -> Stereo CSP Mode 2 Voices 1..3 (CH_PITCH_2 = direct Mode 2 count),
+;                       with Stream 4 falling back to on-board Voice 4 on mono systems.
+;       Virtual regs SSY_CH_REGS[0..21] ($D8..$ED) -> CSP modulation/envelope/noise/sine regs.
+ssy_mindset_csp_update:
+        cmp     byte [cs:is_mindset],1
+        jne     .ret_early
+
+        ; --- 1. On-board CSP Mode 1 Voices 1..3 (Streams 1..3) ---
+        mov     di,SSY_CH_VARS+(1*CH_STRUCT_SIZE)
+        mov     si,0                    ; voice index 0..2
+        mov     cx,3
+        mov     dx,0004h                ; freq dirty bit (0004h, 0008h, 0010h)
+.ob_loop:
+        mov     al,byte [di+CH_VOLUME]
+        and     al,0fh
+        mov     bl,15
+        sub     bl,al
+        mov     bh,0
+        mov     al,[cs:mindset_vol_lut+bx]
+        cmp     al,[cs:mindset_csp_regs+10+si]
+        je      .ob_freq
+        mov     [cs:mindset_csp_regs+10+si],al
+        push    dx
+        shl     dx,4                    ; vol dirty bit (0040h, 0080h, 0100h)
+        or      word [cs:mindset_csp_dirty_main],dx
+        pop     dx
+.ob_freq:
+        mov     ax,word [di+CH_PITCH_2]
+        mov     bx,si
+        shl     bx,1
+        cmp     ax,[cs:mindset_csp_regs+2+bx]
+        je      .ob_next
+        mov     [cs:mindset_csp_regs+2+bx],ax
+        or      word [cs:mindset_csp_dirty_main],dx
+.ob_next:
+        add     di,CH_STRUCT_SIZE
+        inc     si
+        shl     dx,1
+        loop    .ob_loop
+
+        ; --- 2. Stereo CSP Mode 2 Voices 1..3 (Streams 4..6) or Mono Stream 4 Fallback ---
+        cmp     word [SSY_CHANNELS],5   ; at least 4 music streams (+1 SFX = 5)?
+        jb      .clear_mono_v4
+
+        cmp     byte [cs:mindset_has_stereo],1
+        jne     .mono_stream4
+
+        ; Stereo present: map Streams 4..6 (up to available SSY_CHANNELS-4)
+        mov     cx,word [SSY_CHANNELS]
+        sub     cx,4                    ; number of stereo music streams (1..3)
+        cmp     cx,3
+        jbe     .st_count_ok
+        mov     cx,3
+.st_count_ok:
+        mov     si,0
+        mov     dx,0004h
+.st_loop:
+        mov     al,byte [di+CH_VOLUME]
+        and     al,0fh
+        mov     bl,15
+        sub     bl,al
+        mov     bh,0
+        mov     al,[cs:mindset_vol_lut+bx]
+        cmp     al,[cs:mindset_csp_stereo_regs+10+si]
+        je      .st_freq
+        mov     [cs:mindset_csp_stereo_regs+10+si],al
+        push    dx
+        shl     dx,4
+        or      word [cs:mindset_csp_dirty_stereo],dx
+        pop     dx
+.st_freq:
+        mov     ax,word [di+CH_PITCH_2]
+        mov     bx,si
+        shl     bx,1
+        cmp     ax,[cs:mindset_csp_stereo_regs+2+bx]
+        je      .st_next
+        mov     [cs:mindset_csp_stereo_regs+2+bx],ax
+        or      word [cs:mindset_csp_dirty_stereo],dx
+.st_next:
+        add     di,CH_STRUCT_SIZE
+        inc     si
+        shl     dx,1
+        loop    .st_loop
+        jmp     .update_vregs
+
+.clear_mono_v4:
+        mov     byte [cs:mindset_mono_v4_vol],0
+        jmp     .update_vregs
+
+.mono_stream4:
+        ; Fold Stream 4 (Mode 2 count) onto on-board Voice 4 (Mode 1 count ~= 0.8125 * count)
+        mov     al,byte [di+CH_VOLUME]
+        and     al,0fh
+        mov     bl,15
+        sub     bl,al
+        mov     bh,0
+        mov     al,[cs:mindset_vol_lut+bx]
+        mov     [cs:mindset_mono_v4_vol],al
+        mov     ax,word [di+CH_PITCH_2]
+        mov     bx,ax
+        shr     bx,2                    ; ax / 4
+        sub     ax,bx                   ; 0.75 * ax
+        shr     bx,2                    ; ax / 16
+        add     ax,bx                   ; 0.8125 * ax (vs exact 6.5536/8.0282 = 0.8163)
+        mov     [cs:mindset_mono_v4_freq],ax
+
+        ; --- 3. Virtual CSP Modulation / Envelope / Noise / Sine-Mask Registers ($D8..$ED) ---
+.update_vregs:
+        push    bp
+        xor     si,si                   ; vreg index 0..21
+        mov     bp,mindset_vreg_map
+.vreg_loop:
+        mov     al,byte [SSY_CH_REGS+si]
+        cmp     al,byte [SSY_CH_REGS_PREV+si]
+        je      .vreg_next
+        mov     byte [SSY_CH_REGS_PREV+si],al
+
+        mov     bl,byte [cs:bp]         ; target offset in mindset_csp_regs (0..51)
+        mov     bh,0
+        mov     dx,word [cs:bp+1]       ; dirty bitmask
+
+        cmp     bl,26
+        jae     .vreg_stereo
+        mov     byte [cs:mindset_csp_regs+bx],al
+        or      word [cs:mindset_csp_dirty_main],dx
+        jmp     .vreg_next
+
+.vreg_stereo:
+        cmp     byte [cs:mindset_has_stereo],1
+        jne     .vreg_next
+        ; For Stereo Sine Address Masks (table offsets 26+20, 26+21), map 00h -> FFh (pure sine)
+        cmp     bl,26+20
+        jb      .vreg_st_store
+        cmp     bl,26+21
+        ja      .vreg_st_store
+        test    al,al
+        jnz     .vreg_st_store
+        mov     al,0ffh
+.vreg_st_store:
+        mov     byte [cs:mindset_csp_regs+bx],al
+        or      word [cs:mindset_csp_dirty_stereo],dx
+
+.vreg_next:
+        add     bp,3
+        inc     si
+        cmp     si,MINDSET_NATIVE_VREGS
+        jb      .vreg_loop
+        pop     bp
+
+.ret_early:
         ret
 
 ; description:
@@ -273,7 +509,10 @@ mindset_out_c0_emu:
 .v2_stereo:
         cmp     byte [cs:mindset_has_stereo],1
         jne     .done
-        shr     al,1                    ; gentle stereo fill on right channel
+        ; 3/4 stereo fill on right channel for balanced width
+        mov     bl,al
+        shr     bl,2
+        sub     al,bl
         cmp     al,[cs:mindset_csp_stereo_regs+11]
         je      .done
         mov     [cs:mindset_csp_stereo_regs+11],al
@@ -293,7 +532,9 @@ mindset_out_c0_emu:
 .v3_stereo:
         cmp     byte [cs:mindset_has_stereo],1
         jne     .done
-        shr     al,1
+        mov     bl,al
+        shr     bl,2
+        sub     al,bl
         cmp     al,[cs:mindset_csp_stereo_regs+12]
         je      .done
         mov     [cs:mindset_csp_stereo_regs+12],al
@@ -456,7 +697,9 @@ mindset_update_stereo_noise:
 ; description:
 ;       Called from _ss_ti_speaker_output in soundsys.s when running on Mindset.
 ;       Routes PC Speaker / SFX pitch (SSY_PCSPE_PERIOD, SSY_PCSPE_ENABLE) to
-;       Mindset on-board CSP Voice 4, then flushes all dirty CSP registers once.
+;       Mindset on-board CSP Voice 4 (with LPF-aware high-pitch octave folding and
+;       full 0xFF volume), then flushes all dirty CSP registers once.
+;       When SFX is silent on mono Mindset, falls back to native Stream 4 or Tandy percussion.
 ;       Assumes DS = SSY_SEG.
 mindset_csp_sfx_update:
         mov     al,byte [SSY_PCSPE_ENABLE]
@@ -472,16 +715,23 @@ mindset_csp_sfx_update:
         mov     dx,0077h                ; 7819624 = 0077_51A8h
         mov     ax,51a8h
         div     bx
-        jmp     .sfx_set
+        jmp     .sfx_lpf_fold
 .sfx_clamp:
         mov     ax,7fffh
+.sfx_lpf_fold:
+        ; Keep ultra-high PC Speaker SFX within the analog LPF passband (<= 2.5 kHz)
+        ; so beeps/lasers stay crisp through Mindset's reconstruction low-pass filter.
+        cmp     ax,16384                ; > 2500 Hz in Mode 1?
+        jbe     .sfx_set
+        shr     ax,1                    ; fold down one octave
+        jmp     .sfx_lpf_fold
 .sfx_set:
         cmp     ax,[cs:mindset_csp_regs+8]
         je      .sfx_vol
         mov     [cs:mindset_csp_regs+8],ax
         or      word [cs:mindset_csp_dirty_main],0020h
 .sfx_vol:
-        mov     al,0b0h                 ; clear, audible SFX volume on Voice 4
+        mov     al,0ffh                 ; full-scale SFX volume (no TDM clipping)
         cmp     al,[cs:mindset_csp_regs+13]
         je      .flush
         mov     [cs:mindset_csp_regs+13],al
@@ -489,20 +739,39 @@ mindset_csp_sfx_update:
         jmp     .flush
 
 .sfx_off:
-        ; On mono Mindset, if Tandy noise channel is active, use Voice 4 for light percussion
+        ; On mono Mindset, use idle Voice 4 for native Stream 4 or Tandy percussion
         cmp     byte [cs:mindset_has_stereo],1
         je      .mute_v4
+
+        ; Prefer native DEVICE_MINDSET_CSP Stream 4 fallback if active
+        mov     al,[cs:mindset_mono_v4_vol]
+        test    al,al
+        jz      .check_tandy_perc
+        mov     bx,[cs:mindset_mono_v4_freq]
+        jmp     .set_v4_fallback
+
+.check_tandy_perc:
         mov     al,[cs:mindset_noise_vol]
         test    al,al
         jz      .mute_v4
-        ; Low percussive pulse scaled by noise volume
-        shr     al,2
-        mov     bx,1400                 ; ~213 Hz low percussion thump
+        shr     al,1                    ; crisp, balanced mono percussion level
+        mov     bl,[cs:mindset_noise_mode]
+        and     bx,3
+        shl     bx,1
+        mov     bx,[cs:mindset_mono_perc_lut+bx]
+        ; Add subtle pseudo-random pitch jitter for white noise mode (bit 2)
+        test    byte [cs:mindset_noise_mode],4
+        jz      .set_v4_fallback
+        mov     dx,[cs:mindset_rng_tick]
+        and     dx,03ffh
+        xor     bx,dx
+
+.set_v4_fallback:
         cmp     bx,[cs:mindset_csp_regs+8]
-        je      .mono_nvol
+        je      .v4_fb_vol
         mov     [cs:mindset_csp_regs+8],bx
         or      word [cs:mindset_csp_dirty_main],0020h
-.mono_nvol:
+.v4_fb_vol:
         cmp     al,[cs:mindset_csp_regs+13]
         je      .flush
         mov     [cs:mindset_csp_regs+13],al
