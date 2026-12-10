@@ -40,7 +40,7 @@ DEVICE_TANDY = 2
 DEVICE_ADLIB = 3
 DEVICE_MINDSET_CSP = 4
 
-TICK_HZ = 400.0 / 5.5  # 72.7272... Hz Mindset timer rate
+TICK_HZ = 65217.39 / 896.0  # 72.79 Hz: native 80186 Timer 0 Max Count A = 896 (INT 08h)
 
 # Exact tables from src/audio/tnd_mindset.s
 MINDSET_VOL_LUT = [
@@ -48,6 +48,7 @@ MINDSET_VOL_LUT = [
     0x29, 0x20, 0x1A, 0x14, 0x10, 0x0D, 0x0A, 0x00,
 ]
 MINDSET_NOISE_FREQ_LUT = [11200, 5600, 2800]
+MINDSET_NOISE_MASK_LUT = [0xFF, 0x7F, 0x1F, 0x3F]
 MINDSET_MONO_PERC_LUT = [6200, 3100, 1350, 2200]
 
 # Exact 22-entry virtual register map ($D8..$ED -> SSY_CH_REGS[0..21])
@@ -303,6 +304,9 @@ class MindsetDriverSim:
                 if self.st:
                     self.st.regs[10] = v
         else:
+            if self.tnd_first & 0x10:
+                # Data byte after an attenuation latch: not a tone frequency (ignored)
+                return
             div = ((al & 0x3F) << 4) | (self.tnd_first & 0x0F)
             ch = self.tnd_first & 0x60
             if ch == 0x00:
@@ -323,13 +327,15 @@ class MindsetDriverSim:
     def _update_stereo_noise(self) -> None:
         if not self.st:
             return
+        rate = self.noise_mode & 3
         if self.noise_mode & 4:
-            self.st.regs[8] = 0xFF
+            # Sound MCU computes (rand & noise_mask) ^ freq_hi: narrower masks for
+            # slower SN76489 shift rates give distinct hi-hat / snare / kick timbres.
+            self.st.regs[8] = MINDSET_NOISE_MASK_LUT[rate]
             self.st.regs[20] = 0xFF
         else:
             self.st.regs[8] = 0x00
             self.st.regs[20] = 0x3F
-        rate = self.noise_mode & 3
         c = self.sn_to_mode2(self.t3_div) if rate == 3 else MINDSET_NOISE_FREQ_LUT[rate]
         struct.pack_into("<H", self.st.regs, 2, c)
 

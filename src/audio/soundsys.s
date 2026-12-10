@@ -483,6 +483,44 @@ _ssy_sp_done:
 
 
 ;------------------------------------------------------------------------------
+; stop the currently playing sound effect (if any) and silence its output
+; IN: none
+
+ssy_sound_stop:
+
+        push    ax
+        push    ds
+        mov     ax,word [cs:SSY_SEG]
+        mov     ds,ax
+
+        pushf
+        cli
+        xor     ax,ax
+        mov     word [SSY_CH_VARS+CH_PTR],ax
+        mov     byte [SSY_CH_VARS+CH_WAIT],al
+        mov     byte [SSY_CH_VARS+CH_VOLUME],al
+        mov     byte [SSY_CH_VARS+CH_PRIORITY],al
+        mov     byte [SSY_PCSPE_ENABLE],al
+        popf
+
+        pop     ds
+
+        cmp     byte [cs:is_mindset],1
+        jne     .pc_speaker
+        pop     ax
+        tcall   mindset_csp_shut_sfx            ; mute Mindset CSP Voice 4
+.pc_speaker:
+%ifndef MINDSET_ONLY
+        in      al,061h                         ; gate PC Speaker off
+        and     al,0fch
+        out     061h,al
+%endif
+        pop     ax
+        ret
+
+
+
+;------------------------------------------------------------------------------
 ; sound system update
 ; call it from timer ISR, at 72.8 HZ rate (8253 divider 16384, 1193180/16384=72.8)
 ; IN: none
@@ -809,7 +847,7 @@ ssy_pcspe_init:
 
         cmp     byte [cs:is_mindset],1
         jne     .pc_init
-        tcall   mindset_csp_init
+        tcall   ssy_mindset_csp_init            ; per-song reset (no AH=24h re-send)
 .pc_init:
         mov     al,0b6h
         out     043h,al

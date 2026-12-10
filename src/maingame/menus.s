@@ -251,6 +251,14 @@ TOGGLE_MUSIC:
 ;       Handler function for the SOUNDFX entry.
 TOGGLE_SOUNDFX:
         xor     byte [SOUNDFX_ON],1     ; toggle var between 1 and 0
+        jnz     .done
+        ; SFX turned off: stop the current effect now. With music also off the timer
+        ; ISR skips ssy_timer_isr, so it would otherwise keep sounding (e.g. stuck
+        ; menu beep on Mindset CSP Voice 4 or a latched PC Speaker tone).
+        cmp     byte [SOUND_INITIALIZED],1
+        jne     .done
+        call    ssy_sound_stop
+        .done:
         ret
 
 %ifndef MINDSET_ONLY

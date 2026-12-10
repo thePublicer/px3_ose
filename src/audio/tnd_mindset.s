@@ -55,6 +55,15 @@ mindset_noise_freq_lut:
         dw      5600    ; rate 1: mid  (~698 Hz  * 8.0282)
         dw      2800    ; rate 2: low  (~349 Hz  * 8.0282)
 
+; Mindset Mode 2 white-noise masks for SN76489 shift rates 0..3. The Sound MCU ROM
+; computes (rand & noise_mask) ^ freq_hi, so narrower masks for slower shift rates
+; yield distinct hi-hat / snare / kick timbres instead of identical flat white noise.
+mindset_noise_mask_lut:
+        db      0ffh    ; rate 0: hi-hat (full-band noise)
+        db      07fh    ; rate 1: snare
+        db      01fh    ; rate 2: kick / low tom
+        db      03fh    ; rate 3: tone3-coupled
+
 ; Mono Mode 1 percussion fallback frequencies for SN76489 shift rates 0, 1, 2, 3
 mindset_mono_perc_lut:
         dw      6200    ; rate 0: hi-hat / crisp tick (~946 Hz)
@@ -127,17 +136,29 @@ mindset_noise_mode       db 0
 mindset_noise_vol        db 0
 mindset_mono_v4_freq     dw 0
 mindset_mono_v4_vol      db 0
+mindset_csp_mode_set     db 0   ; 1 once INT EEh AH=24h sound modes have been programmed
+mindset_csp_lock         db 0   ; >0 while the main thread is talking to the i8042 via INT EEh
+
+; Mindset ROM BIOS INT EEh starts with STI, and its i8042 transfer helper writes the
+; register address (82A2h) and then the data byte (82A0h) with interrupts enabled.
+; If the timer ISR flushed in between, it would overwrite the i8042 address latch (R0)
+; and the main thread's data byte would land in the wrong CSP register. Main-thread
+; CSP routines therefore hold mindset_csp_lock; the ISR flush (mindset_csp_flush_isr)
+; defers while it is held, leaving dirty bits set for the next 13.7 ms tick.
 
 ; description:
 ;       Initialize Mindset Custom Sound Processor(s) and mute all voices.
+;       Programs the CSP sound modes (INT EEh AH=24h) - call once at startup.
 ;       Safe no-op if not running on a Mindset computer.
-ssy_mindset_csp_init:
 mindset_csp_init:
         cmp     byte [cs:is_mindset],1
         jne     .ret_early
         push    ax,bx,cx,dx,si,di,es
+        inc     byte [cs:mindset_csp_lock]
 
         ; Zero shadow register tables
+        pushf
+        cli
         push    cs
         pop     es
         mov     di,mindset_csp_regs
@@ -150,6 +171,7 @@ mindset_csp_init:
         mov     byte [cs:mindset_noise_vol],0
         mov     word [cs:mindset_mono_v4_freq],0
         mov     byte [cs:mindset_mono_v4_vol],0
+        popf
 
         ; Set on-board CSP to Mode 1 (4 musical voices, independent linear volumes)
         mov     ax,2401h                ; AH=24h SET SOUND MODE, AL=1 on-board
@@ -157,7 +179,7 @@ mindset_csp_init:
         int     0eeh
 
         ; Push zeroed mod controls + volumes to on-board CSP
-        mov     word [cs:mindset_csp_dirty_main],03ffh
+        or      word [cs:mindset_csp_dirty_main],03ffh
 
         cmp     byte [cs:mindset_has_stereo],1
         jne     .flush_init
@@ -168,13 +190,70 @@ mindset_csp_init:
         int     0eeh
 
         ; Default sine address masks to pure sine (FFh) for stereo voices 1 & 2
-        mov     byte [cs:mindset_csp_stereo_regs+20],0ffh
-        mov     byte [cs:mindset_csp_stereo_regs+21],0ffh
-        mov     word [cs:mindset_csp_dirty_stereo],23ffh
+        mov     word [cs:mindset_csp_stereo_regs+20],0ffffh
+        or      word [cs:mindset_csp_dirty_stereo],23ffh
 
 .flush_init:
+        mov     byte [cs:mindset_csp_mode_set],1
         call    mindset_csp_flush
+        dec     byte [cs:mindset_csp_lock]
         pop     es,di,si,dx,cx,bx,ax
+.ret_early:
+        ret
+
+; description:
+;       Per-song Mindset CSP reset (SSY_DEV_INIT for DEVICE_MINDSET_CSP / speaker songs).
+;       Resets the music voices and modulation shadow registers WITHOUT re-sending
+;       INT EEh AH=24h: the Sound MCU applies a Mode 2 (re-)entry asynchronously up to
+;       ~3.2 ms later and resets its sine masks (RAM 41h/43h) to FFh, which would wipe a
+;       native track's frame-0 custom sine masks. Voice 4 (game SFX) is left untouched.
+ssy_mindset_csp_init:
+        cmp     byte [cs:is_mindset],1
+        jne     .ret_early
+        cmp     byte [cs:mindset_csp_mode_set],1
+        jne     mindset_csp_init        ; modes not programmed yet -> full init
+        push    ax,cx,di,es
+        inc     byte [cs:mindset_csp_lock]
+
+        pushf
+        cli
+        push    cs
+        pop     es
+        xor     ax,ax
+        ; On-board: Mod Ctrl 1/2 + V1..V3 frequencies (bytes 0..7)
+        mov     di,mindset_csp_regs
+        mov     cx,4
+        rep     stosw
+        ; On-board: V1..V3 volumes (bytes 10..12), keep V4 freq (8..9) + V4 volume (13)
+        mov     di,mindset_csp_regs+10
+        stosb
+        stosw
+        ; On-board: attack/decay/AM/FM registers (bytes 14..25)
+        mov     di,mindset_csp_regs+14
+        mov     cx,6
+        rep     stosw
+
+        mov     word [cs:mindset_t3_div],ax
+        mov     byte [cs:mindset_noise_mode],al
+        mov     byte [cs:mindset_noise_vol],al
+        mov     word [cs:mindset_mono_v4_freq],ax
+        mov     byte [cs:mindset_mono_v4_vol],al
+        ; Mod Ctrl 1/2, V1..V3 freq, V1..V3 volume (V4 freq 0020h / vol 0200h excluded)
+        or      word [cs:mindset_csp_dirty_main],01dfh
+
+        cmp     byte [cs:mindset_has_stereo],1
+        jne     .flush_song
+        mov     di,mindset_csp_stereo_regs
+        mov     cx,13
+        rep     stosw
+        mov     word [cs:mindset_csp_stereo_regs+20],0ffffh     ; pure sine masks
+        or      word [cs:mindset_csp_dirty_stereo],23ffh
+.flush_song:
+        popf
+
+        call    mindset_csp_flush
+        dec     byte [cs:mindset_csp_lock]
+        pop     es,di,cx,ax
 .ret_early:
         ret
 
@@ -184,6 +263,7 @@ mindset_csp_shut:
         cmp     byte [cs:is_mindset],1
         jne     .ret_early
         push    ax,bx,cx,si,es
+        inc     byte [cs:mindset_csp_lock]
 
         mov     word [cs:mindset_csp_regs+0],0  ; clear Mod Ctrl 1 & 2
         mov     byte [cs:mindset_csp_regs+10],0
@@ -191,6 +271,7 @@ mindset_csp_shut:
         mov     byte [cs:mindset_csp_regs+12],0
         mov     byte [cs:mindset_csp_regs+13],0
         mov     byte [cs:mindset_noise_vol],0
+        mov     byte [cs:mindset_noise_mode],0
         mov     byte [cs:mindset_mono_v4_vol],0
         or      word [cs:mindset_csp_dirty_main],03c3h
 
@@ -200,10 +281,15 @@ mindset_csp_shut:
         mov     byte [cs:mindset_csp_stereo_regs+10],0
         mov     byte [cs:mindset_csp_stereo_regs+11],0
         mov     byte [cs:mindset_csp_stereo_regs+12],0
-        or      word [cs:mindset_csp_dirty_stereo],01c3h
+        ; Reset V1/V2 noise masks (00h) and sine address masks (FFh = pure sine) so a
+        ; following Tandy T_*.BIN track does not inherit a native track's noise/buzz timbre
+        mov     word [cs:mindset_csp_stereo_regs+8],0
+        mov     word [cs:mindset_csp_stereo_regs+20],0ffffh
+        or      word [cs:mindset_csp_dirty_stereo],21e3h
 
 .do_flush:
         call    mindset_csp_flush
+        dec     byte [cs:mindset_csp_lock]
         pop     es,si,cx,bx,ax
 .ret_early:
         ret
@@ -214,11 +300,22 @@ mindset_csp_shut_sfx:
         cmp     byte [cs:is_mindset],1
         jne     .ret_early
         push    ax,bx,cx,si,es
+        inc     byte [cs:mindset_csp_lock]
         mov     byte [cs:mindset_csp_regs+13],0
         or      word [cs:mindset_csp_dirty_main],0200h
         call    mindset_csp_flush
+        dec     byte [cs:mindset_csp_lock]
         pop     es,si,cx,bx,ax
 .ret_early:
+        ret
+
+; description:
+;       Timer-ISR entry to mindset_csp_flush. Defers (keeps dirty bits set) while the
+;       main thread holds mindset_csp_lock, so the i8042 address/data pair of the main
+;       thread's INT EEh call can never be split by an ISR flush.
+mindset_csp_flush_isr:
+        cmp     byte [cs:mindset_csp_lock],0
+        je      mindset_csp_flush
         ret
 
 ; description:
@@ -229,12 +326,19 @@ mindset_csp_flush:
         jne     .done
         push    ax,bx,cx,si,es
 
+        ; Fetch and clear the dirty masks atomically w.r.t. the timer ISR
+        pushf
+        cli
         mov     bx,[cs:mindset_csp_dirty_main]
         xor     cx,cx
         cmp     byte [cs:mindset_has_stereo],1
         jne     .no_stereo
         mov     cx,[cs:mindset_csp_dirty_stereo]
 .no_stereo:
+        mov     word [cs:mindset_csp_dirty_main],0
+        mov     word [cs:mindset_csp_dirty_stereo],0
+        popf
+
         mov     al,0
         test    bx,bx
         jz      .check_stereo
@@ -246,9 +350,6 @@ mindset_csp_flush:
 .maybe_send:
         test    al,al
         jz      .pop_done
-
-        mov     word [cs:mindset_csp_dirty_main],0
-        mov     word [cs:mindset_csp_dirty_stereo],0
 
         push    cs
         pop     es
@@ -567,6 +668,8 @@ mindset_out_c0_emu:
 .second_byte:
         ; Combine first_byte (low 4 bits) + second_byte (high 6 bits) -> 10-bit divider in AX
         mov     dl,[cs:mindset_tnd_first_byte]
+        test    dl,10h                  ; data byte after an attenuation latch?
+        jnz     .done                   ; not a tone frequency -> ignore
         and     al,3fh
         mov     ah,0
         shl     ax,4
@@ -654,7 +757,9 @@ mindset_update_stereo_noise:
         ; Set noise mask (byte 8, dirty bit 5) and sine mask (byte 20, dirty bit 13)
         test    al,4                    ; white noise vs periodic noise?
         jz      .periodic
-        mov     ah,0ffh                 ; white noise: full random noise mask
+        mov     bl,al
+        and     bx,3
+        mov     ah,[cs:mindset_noise_mask_lut+bx]       ; white noise: rate-dependent mask
         mov     bl,0ffh                 ; normal sine table
         jmp     .set_masks
 .periodic:
@@ -785,5 +890,5 @@ mindset_csp_sfx_update:
         or      word [cs:mindset_csp_dirty_main],0200h
 
 .flush:
-        call    mindset_csp_flush
+        call    mindset_csp_flush_isr
         ret

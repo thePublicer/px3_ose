@@ -82,8 +82,17 @@ PPIPORTB        equ     61h
 
 soundIntDivisor equ     16384
 
+; Mindset native Intel 80186 peripheral control block (Timer 0 / interrupt controller)
+MND_EOI_REG     equ     0ff22h          ; 80186 interrupt controller EOI register
+MND_EOI_TIMER0  equ     0008h           ; specific EOI, interrupt type 8 (Timer 0)
+MND_T0_COUNT    equ     0ff50h          ; Timer 0 count register
+MND_T0_MAXA     equ     0ff52h          ; Timer 0 Max Count A
+MND_T0_CTRL     equ     0ff56h          ; Timer 0 mode/control word
+MND_T0_BIOS_MAX equ     0dfeh           ; Mindset BIOS default: 65217.39 Hz / 3582 = 18.2 Hz
+MND_T0_GAME_MAX equ     896             ; 65217.39 Hz / 896 = 72.79 Hz (4x BIOS tick)
 
-; Hook the existing int 08 timer interrupt (or int 1Ch + INT EEh timer rate on Mindset).
+
+; Hook the existing int 08 timer interrupt (8253 PIT on PC, native 80186 Timer 0 on Mindset).
 setup_new_interrupt:
         ; First, we save the existing vector so we can restore it later
         pushf
@@ -128,36 +137,39 @@ setup_new_interrupt:
         ret                             ; done, return to main program
 
 .mindset_setup:
-        push    ax,bx,cx,dx,es
-        ; Save current Mindset system timer rate (2.5 ms ticks per INT 1Ch)
-        mov     ah,35h                  ; GET SYSTEM TIMER RATE
-        int     0eeh
-        mov     word [cs:old_mindset_timer_rate],cx
-
-        ; Save existing INT 1Ch vector
-        mov     ax,351ch
+        ; Mindset: hook INT 08h directly, exactly like on the IBM PC. The Mindset ROM
+        ; BIOS INT 08h handler increments the BIOS tick (0040:006Ch) on EVERY native
+        ; 80186 Timer 0 interrupt before calling INT 1Ch, so speeding Timer 0 up via
+        ; INT EEh AH=34h (400 Hz) and hooking INT 1Ch would make the DOS clock run 22x
+        ; too fast. Instead we reprogram Timer 0 Max Count A to 896 (65217.39 Hz / 896
+        ; = 72.79 Hz, within 0.06% of the PC's 72.83 Hz), and gameInt chains to the
+        ; BIOS handler on every 4th tick, keeping the DOS clock at 18.2 Hz.
+        push    ax,bx,dx,es
+        mov     ax,3508h                ; Get Interrupt Vector 08h
         int     21h
         mov     word [cs:oldINT08],bx
         mov     word [cs:oldINT08+2],es
 
-        ; Install Mindset INT 1Ch handler
         push    ds
         push    cs
         pop     ds
-        mov     byte [cs:mindset_subtick],5
-        mov     byte [cs:mindset_subtick_alt],0
-        mov     ax,251ch
+        mov     ax,2508h                ; Set Interrupt Vector 08h
         mov     dx,gameInt_mindset
         int     21h
         pop     ds
 
-        ; Set Mindset system timer rate to 1 x 2.5 ms (400 Hz)
-        ; gameInt_mindset divides by alternating 5/6 -> 72.73 Hz (matches 72.83 Hz PC)
-        mov     ah,34h                  ; SET SYSTEM TIMER RATE
-        mov     cx,1
-        int     0eeh
+        ; Save and reprogram native 80186 Timer 0 (BIOS default Max Count A = 0DFEh)
+        mov     dx,MND_T0_MAXA
+        in      ax,dx
+        mov     word [cs:old_mindset_t0_max],ax
+        xor     ax,ax
+        mov     dx,MND_T0_COUNT
+        out     dx,ax                   ; restart count so it cannot overrun the new max
+        mov     ax,MND_T0_GAME_MAX
+        mov     dx,MND_T0_MAXA
+        out     dx,ax
 
-        pop     es,dx,cx,bx,ax
+        pop     es,dx,bx,ax
         popf
         ret
 
@@ -193,23 +205,28 @@ E0:
         ret
 
 restore_old_interrupt_mindset:
-        push    ax,cx,dx,ds
-        ; Restore previous INT 1Ch vector
-        mov     ax,251ch
+        push    ax,dx,ds
+        ; Restore original native 80186 Timer 0 rate (18.2 Hz BIOS tick)
+        mov     ax,word [cs:old_mindset_t0_max]
+        test    ax,ax
+        jnz     .rate_ok
+        mov     ax,MND_T0_BIOS_MAX      ; fallback: BIOS default 0DFEh (18.2 Hz)
+.rate_ok:
+        push    ax
+        xor     ax,ax
+        mov     dx,MND_T0_COUNT
+        out     dx,ax
+        pop     ax
+        mov     dx,MND_T0_MAXA
+        out     dx,ax
+
+        ; Restore previous INT 08h vector
+        mov     ax,2508h
         mov     dx,word [cs:oldINT08]
         mov     ds,word [cs:oldINT08+2]
         int     21h
 
-        ; Restore original Mindset system timer rate
-        mov     ah,34h                  ; SET SYSTEM TIMER RATE
-        mov     cx,word [cs:old_mindset_timer_rate]
-        test    cx,cx
-        jnz     .rate_ok
-        mov     cx,22                   ; fallback: 22 x 2.5 ms = 55 ms (~18.2 Hz)
-.rate_ok:
-        int     0eeh
-
-        pop     ds,dx,cx,ax
+        pop     ds,dx,ax
         popf
         ret
 
@@ -293,28 +310,30 @@ maintainBIOStick:
 
 exitHandler:
         cmp     byte [cs:is_mindset],1
-        je      .mindset_iret
+        je      .mindset_eoi
         push    ax
         mov     al,20h
         out     20h,al                  ; acknowledge hardware PIC
         pop     ax
 .mindset_iret:
         iret
+.mindset_eoi:
+        ; Native 80186 Timer 0 EOI (same sequence as the Mindset ROM BIOS INT 08h)
+        push    ax
+        push    dx
+        mov     dx,MND_T0_CTRL
+        in      ax,dx
+        mov     ax,MND_EOI_TIMER0
+        mov     dx,MND_EOI_REG
+        out     dx,ax
+        pop     dx
+        pop     ax
+        iret
 
-; Mindset INT 1Ch handler running at 400 Hz (2.5 ms ticks).
-; Alternates divisor 5 and 6 (average 5.5 -> 72.73 Hz, matching PC's 72.83 Hz)
-; and shares the main gameInt housekeeping/sound body without clobbering any GPR.
+; Mindset INT 08h handler (native 80186 Timer 0 at 72.79 Hz).
+; Advances the Mindset RNG tick and shares the main gameInt body.
 gameInt_mindset:
         inc     word [cs:mindset_rng_tick]
-        dec     byte [cs:mindset_subtick]
-        jz      .fire
-        iret
-.fire:
-        xor     byte [cs:mindset_subtick_alt],1
-        mov     byte [cs:mindset_subtick],5
-        cmp     byte [cs:mindset_subtick_alt],0
-        je      gameInt
-        inc     byte [cs:mindset_subtick]
         jmp     gameInt
 
 ; gameHousekeepingInt variables -- keep in same segment as int. code
@@ -325,9 +344,7 @@ GAME_CLOCK_MINUTES      db      0
 GAME_CLOCK_HOURS        db      0
 handler_ticks           dw      0
 clock_active            db      1
-old_mindset_timer_rate  dw      22
-mindset_subtick         db      5
-mindset_subtick_alt     db      0
+old_mindset_t0_max      dw      0dfeh
 mindset_rng_tick        dw      0
 
 ; ======== Interrupt section ends ========

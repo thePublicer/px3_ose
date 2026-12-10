@@ -52,7 +52,8 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 ### System Compatibility
 
 * Safe ROM detection (`detect_mindset`) verifies distinct non-`IRET` ROM vectors (`>= F000h`) at `INT EEh`/`INT EFh` and `GET BUFFER INFO` (`BX == 0B800h`) before enabling Mindset hooks.
-* Uses Mindset's `INT 1Ch` + `INT EEh AH=34h/35h` system timer at 400 Hz (divided by alternating 5/6 → **72.73 Hz**, matching the PC's 72.83 Hz) and a 16-bit Galois LFSR + timer tick PRNG instead of IBM PC 8253/8259/PPI/CGA I/O ports (`20h`, `40h`, `42h`, `43h`, `61h`, `3D9h`), which are trapped on Mindset.
+* Hooks `INT 08h` and reprograms the native Intel 80186 Timer 0 (Max Count A `FF52h` = 896 → **72.79 Hz**, within 0.06% of the PC's 72.83 Hz), chaining to the Mindset BIOS tick handler every 4th tick so the DOS clock stays at 18.2 Hz and issuing the native 80186 Timer 0 EOI (`FF22h`) otherwise. (The Mindset BIOS `INT 08h` advances the DOS clock on *every* Timer 0 interrupt, so speeding it up with `INT EEh AH=34h` would make the DOS clock run fast.) A 16-bit Galois LFSR + timer tick PRNG replaces the IBM PC 8253/8259/PPI/CGA I/O ports (`20h`, `40h`, `42h`, `43h`, `61h`, `3D9h`), which are trapped on Mindset.
+* Mindset sound driver details verified against the real 1984 Mindset BIOS and i8042 Sound MCU ROM (`253006-001.u16`): main-thread `INT EEh` CSP calls hold a lock so the timer ISR never splits the i8042 address/data byte pair (the BIOS runs `INT EEh` with interrupts enabled); `INT EEh AH=24h` sound modes are programmed only once at startup (a Mode 2 re-entry resets the Sound MCU sine masks asynchronously); Tandy percussion uses rate-dependent Mode 2 noise masks (`FFh`/`7Fh`/`1Fh`/`3Fh`) for distinct hi-hat/snare/kick timbres.
 
 Mindset Asset & Audio Tools (`tools/`)
 --------------------------------------
