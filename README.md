@@ -38,7 +38,8 @@ This fork adds native support for the **1984 Mindset Personal Computer** (Intel 
 * Why `*.MND` instead of raw `*.VGA`: a stock 1984 Mindset M1001 has 256 KiB conventional RAM and 32 KiB VRAM (100% occupied by the 320×200×4bpp framebuffer). Loading 64 KiB 8bpp `*.VGA` files into `SCRATCHSEG` would require ~224 KiB + MS-DOS (> 256 KiB). Pre-packing to 32 KiB linear 4bpp `*.MND` cuts `SCRATCHSEG` in half, loads `TILE1..3.MND` directly into `TILESEG` with zero runtime conversion, and halves floppy disk usage.
 * Uses native Mindset Mode 2 (`INT EFh, AH=00h, AL=02h`, linear 4bpp framebuffer at `B800:0000`, 160 bytes/row).
 * Programs both Monitor RGBI (`bits 15..12`) and 512-color TV/analog BGR (`bits 8..0`) palette registers via `INT EFh, AH=0Ah`, with `/g` grayscale support.
-* Strictly keeps all VRAM writes within bytes `0..31999`, protecting Mindset's Graphics Coprocessor (GCP) mailbox at `B800:7D00..7FFF` (`BFD00h..BFFFFh`).
+* Directly drives Mindset's custom VLSI **Graphics Coprocessor (GCP)** hardware mailbox (`B800:7D74..7D7B`, I/O trigger `8300h`, `WAIT` + status poll) — bypassing `INT EFh` overhead to offload 16×16×4bpp tile blits (`i_plot_tile_mindset`, Fast Word Copy `4000h`), UI/playfield scrolling (`scroll_up_mindset`), and 2D solid rectangle fills (`clear_rect_mindset` / `clear_rect_white_mindset`).
+* Strictly keeps all VRAM pixel writes within bytes `0..31999`, protecting Mindset's Graphics Coprocessor (GCP) mailbox at `B800:7D00..7FFF` (`BFD00h..BFFFFh`).
 
 ### Audio Driver (`src/audio/tnd_mindset.s`)
 
@@ -125,6 +126,10 @@ make px3_mindset             # or: make mindset_full  /  make MINDSET_ONLY=1 px3
 make px3_mindset MINDSET_GFX=mnd MND_FLAGS=--dither   # bundle only dithered 4bpp *.MND graphics
 make px3_mindset MINDSET_GFX=tdy                      # bundle only doubled-pixel *.TDY graphics
 make mindset_assets                                   # compress/convert Mindset assets only (no images)
+
+# Bootable 360 KiB / 720 KiB Mindset floppy (boots straight into Planet X3):
+# Extract 512-byte boot sector from a Mindset MS-DOS disk: dd if=mindset_dos.img of=boot.bin bs=512 count=1
+make px3_mindset MINDSET_BOOT=boot.bin MINDSET_DOS_DIR=dos_sys/ MINDSET_AUTOEXEC=1
 ```
 
 * `make build/px3_ose.com` produces `build/game_rel.com` (~61.1 KiB) and UPX-packed `build/px3_ose.com` (~26.8 KiB).

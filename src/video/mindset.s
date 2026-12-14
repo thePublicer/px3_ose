@@ -221,10 +221,81 @@ calc_screen_offset_mindset:
         mov     di,ax
         ret
 
+; Mindset Graphics Coprocessor (GCP) hardware mailbox in VRAM (es = 0B800h):
+;   B800:7D74 (0BFD74h): status word (raw LE; GCP ORs 0300h on done, BIOS polls 0200h)
+;   B800:7D76 (0BFD76h): global_mode (big-endian; 0005h = polled BLT, no IRQ)
+;   B800:7D78 (0BFD78h): 14-word descriptor packet offset (big-endian)
+;   B800:7D7A (0BFD7Ah): 14-word descriptor packet segment (big-endian)
+; Triggered by writing to I/O port 8300h; GCP BUSY pin drives the 80186 TEST pin (WAIT).
+MND_GCP_STATUS  equ     7d74h
+MND_GCP_GMODE   equ     7d76h
+MND_GCP_PKT_OFF equ     7d78h
+MND_GCP_PKT_SEG equ     7d7ah
+MND_GCP_TRIGGER equ     8300h
+
+; 1-word solid fill source for GCP rectangle fills (0000h black / FFFFh white)
+mindset_gcp_fill_word:
+        dw      0
+
+; Pre-initialized 14-word big-endian GCP descriptor for 16x16x4bpp tile blits
+; (Fast Word Copy mode = 4000h, width = 64 bits = 4 words, height = 16, sy = 8, dy = 160)
+mindset_gcp_tile_pkt:
+        dw      0040h                   ; +0  mode    = 4000h (Fast Word Copy)
+        dw      0000h                   ; +2  src_adr (filled at runtime)
+        dw      0000h                   ; +4  src_sft = 0
+        dw      0000h                   ; +6  dst_adr (filled at runtime)
+        dw      0000h                   ; +8  dst_sft = 0
+        dw      4000h                   ; +10 width   = 64 bits (8 bytes = 4 words)
+        dw      1000h                   ; +12 height  = 16 rows
+        dw      0800h                   ; +14 sy      = 8 bytes/row
+        dw      0a000h                  ; +16 dy      = 160 bytes/row
+        dw      0ffffh                  ; +18 rmask   = FFFFh
+        dw      0000h                   ; +20 src_seg (filled at runtime)
+        dw      00b8h                   ; +22 dst_seg = B800h
+        dw      0ffffh                  ; +24 wmask   = FFFFh
+        dw      0000h                   ; +26 kmask   = 0
+
+; Shared 14-word big-endian GCP descriptor for 2D rectangle fills and VRAM scrolling
+mindset_gcp_rect_pkt:
+        dw      0000h                   ; +0  mode    (0000h fill / 4000h or 0100h scroll)
+        dw      0000h                   ; +2  src_adr
+        dw      0f00h                   ; +4  src_sft (15 even / 7 odd)
+        dw      0000h                   ; +6  dst_adr (word-aligned)
+        dw      0f00h                   ; +8  dst_sft (15 even / 7 odd)
+        dw      0000h                   ; +10 width   (bits)
+        dw      0000h                   ; +12 height  (rows)
+        dw      0000h                   ; +14 sy      (0 fill / 160 scroll)
+        dw      0a000h                  ; +16 dy      = 160 bytes/row
+        dw      0ffffh                  ; +18 rmask   = FFFFh
+        dw      0000h                   ; +20 src_seg
+        dw      00b8h                   ; +22 dst_seg = B800h
+        dw      0ffffh                  ; +24 wmask   = FFFFh
+        dw      0000h                   ; +26 kmask   = 0
+
 ; description:
-;       Clears a rectangle on screen (nominally white) on Mindset 320x200x16.
+;       Trigger Mindset GCP directly with 14-word big-endian packet at cs:ax (es = 0B800h)
+;       and wait for completion. Clobbers ax, dx.
+mindset_gcp_exec:
+        xchg    al,ah
+        wait                            ; ensure any prior GCP command finished
+        mov     word [es:MND_GCP_GMODE],0500h   ; global_mode = 0005h (polled BLT, no IRQ)
+        mov     word [es:MND_GCP_PKT_OFF],ax
+        mov     ax,cs
+        xchg    al,ah
+        mov     word [es:MND_GCP_PKT_SEG],ax
+        mov     word [es:MND_GCP_STATUS],0
+        mov     dx,MND_GCP_TRIGGER
+        out     dx,ax                   ; start GCP blit
+        wait                            ; stall on hardware BUSY -> 80186 TEST pin
+.poll:
+        test    word [es:MND_GCP_STATUS],0200h
+        jz      .poll
+        ret
+
+; description:
+;       Clears a rectangle on screen (nominally white) on Mindset 320x200x16 via GCP.
 ; parameters:
-;       di: destination offset in video memory (es)
+;       di: destination offset in video memory (es = 0B800h)
 ;       cx: width on a logical 160x200 screen (= width in bytes)
 ;       bx: height on a logical 160x200 screen
 clear_rect_white_mindset:
@@ -232,84 +303,137 @@ clear_rect_white_mindset:
         tcall   clear_rect_mindset.L1
 
 ; description:
-;       Clears a rectangle on screen (nominally black) on Mindset 320x200x16.
+;       Clears a rectangle on screen (nominally black) on Mindset 320x200x16 via GCP.
 ; parameters:
-;       di: destination offset in video memory (es)
+;       di: destination offset in video memory (es = 0B800h)
 ;       cx: width on a logical 160x200 screen (= width in bytes)
 ;       bx: height on a logical 160x200 screen
 clear_rect_mindset:
         xor     ax,ax
 .L1:
-        mov     dx,160
-        sub     dx,cx
-.yloop:
-        push    cx
-        shr     cx,1
-        jnc     .even_w
-        stosb
-.even_w:
-        rep     stosw
-        pop     cx
-        add     di,dx
-        dec     bx
-        jnz     .yloop
+        test    cx,cx
+        jz      .done
+        test    bx,bx
+        jz      .done
+        mov     [cs:mindset_gcp_fill_word],ax
+
+        ; General ROP blit (mode=0000h: src_inc=0, rop=COPY) fills any even/odd
+        ; byte-aligned 2D rectangle in a single hardware GCP command.
+        mov     word [cs:mindset_gcp_rect_pkt+0],0000h
+        mov     ax,mindset_gcp_fill_word
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+2],ax
+        mov     ax,cs
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+20],ax
+        mov     word [cs:mindset_gcp_rect_pkt+14],0000h ; sy = 0
+
+        mov     ax,di
+        and     ax,0fffeh               ; word-aligned dst_adr
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+6],ax
+        mov     ax,0f00h                ; dst_sft = src_sft = 15 (even byte)
+        test    di,1
+        jz      .even_dst
+        mov     ax,0700h                ; dst_sft = src_sft = 7 (odd byte)
+.even_dst:
+        mov     [cs:mindset_gcp_rect_pkt+4],ax
+        mov     [cs:mindset_gcp_rect_pkt+8],ax
+
+        mov     ax,cx
+        shl     ax,3                    ; width in bits = cx * 8
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+10],ax
+        mov     ax,bx
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+12],ax
+
+        mov     ax,mindset_gcp_rect_pkt
+        call    mindset_gcp_exec
+.done:
         ret
 
 ; description:
-;       Scrolls a rectangle up by one text line (6 scanlines) on Mindset 320x200x16.
+;       Scrolls a rectangle up by one text line (6 scanlines) on Mindset 320x200x16 via GCP.
 ; parameters:
-;       di: destination offset in video memory (es)
+;       di: destination offset in video memory (es = 0B800h)
 ;       cx: width on a logical 160x200 screen (= width in bytes)
 ;       bx: height excluding the last text line
 scroll_up_mindset:
-        push    cx
-        push    si
-        mov     dx,160
-        sub     dx,cx
-        push    ds
-        push    es
-        pop     ds
-        mov     si,di
-        add     si,160*6
-.L1:
-        push    cx
-        shr     cx,1
-        jnc     .even_w
-        movsb
-.even_w:
-        rep     movsw
-        pop     cx
-        add     si,dx
-        add     di,dx
-        dec     bx
-        jnz     .L1
-        pop     ds
-        pop     si
-        pop     cx
+        test    cx,cx
+        jz      .clear_bottom
+        test    bx,bx
+        jz      .clear_bottom
+
+        ; Use Fast Word Copy (4000h) when both di and cx are even; otherwise use
+        ; General ROP Copy (0100h, src_inc=1) with matching src_sft/dst_sft (15 or 7).
+        mov     ax,di
+        or      ax,cx
+        test    ax,1
+        jnz     .odd_copy
+        mov     word [cs:mindset_gcp_rect_pkt+0],0040h  ; 4000h Fast Word Copy
+        mov     ax,0000h
+        jmp     .set_sft
+.odd_copy:
+        mov     word [cs:mindset_gcp_rect_pkt+0],0001h  ; 0100h General ROP Copy (src_inc=1)
+        mov     ax,0f00h
+        test    di,1
+        jz      .set_sft
+        mov     ax,0700h
+.set_sft:
+        mov     [cs:mindset_gcp_rect_pkt+4],ax
+        mov     [cs:mindset_gcp_rect_pkt+8],ax
+
+        lea     ax,[di+160*6]
+        and     ax,0fffeh
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+2],ax          ; src_adr = (di + 960) & ~1
+        mov     ax,di
+        and     ax,0fffeh
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+6],ax          ; dst_adr = di & ~1
+        mov     word [cs:mindset_gcp_rect_pkt+14],0a000h ; sy = 160 bytes/row
+        mov     word [cs:mindset_gcp_rect_pkt+20],00b8h  ; src_seg = B800h
+
+        mov     ax,cx
+        shl     ax,3                    ; width in bits = cx * 8
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+10],ax
+        mov     ax,bx
+        xchg    al,ah
+        mov     [cs:mindset_gcp_rect_pkt+12],ax
+
+        mov     ax,mindset_gcp_rect_pkt
+        call    mindset_gcp_exec
+
+        ; Advance di to the bottom 6 scanlines and clear them via GCP
+        mov     ax,160
+        mul     bx
+        add     di,ax
+.clear_bottom:
         mov     bx,6
         tcall   clear_rect_mindset
 
 ; description:
-;       Internal 16x16 linear 4bpp tile plotting routine for Mindset 320x200x16.
+;       Internal 16x16 linear 4bpp tile plotting routine for Mindset 320x200x16 via GCP.
 ; parameters:
-;       ds:si: 128-byte linear tile bitmap (16 rows x 8 bytes)
-;       es:di: destination offset in video memory
+;       ds:si: 128-byte linear tile bitmap (16 rows x 8 bytes) in TILESEG
+;       es:di: destination offset in video memory (es = 0B800h)
 ; returns:
 ;       di: next destination offset in video memory (di + 8)
 i_plot_tile_mindset:
-        mov     ax,152
-%rep 15
-        movsw
-        movsw
-        movsw
-        movsw
-        add     di,ax
-%endrep
-        movsw
-        movsw
-        movsw
-        movsw
-        sub     di,2400
+        mov     ax,si
+        xchg    al,ah
+        mov     [cs:mindset_gcp_tile_pkt+2],ax
+        mov     ax,di
+        xchg    al,ah
+        mov     [cs:mindset_gcp_tile_pkt+6],ax
+        mov     ax,ds
+        xchg    al,ah
+        mov     [cs:mindset_gcp_tile_pkt+20],ax
+        mov     ax,mindset_gcp_tile_pkt
+        call    mindset_gcp_exec
+        add     di,8
         ret
 
 ; description:

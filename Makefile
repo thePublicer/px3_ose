@@ -208,17 +208,53 @@ mindset_dir: assets_mindset build/px3_mnd.com
 	cp assets/maplist.bin build/mindset/maplist.bin
 	set -e; $(foreach file,$(MINDSET_ASSETS),cp build/assets/$(file) build/mindset/$(file);)
 
-build/mindset_360.img: assets_mindset build/px3_mnd.com
+# Optional bootable Mindset floppy configuration:
+#   MINDSET_BOOT=path/to/boot.bin       512-byte Mindset MS-DOS boot sector (mformat -B -k)
+#   MINDSET_DOS_DIR=path/to/dos_sys     Directory containing IO.SYS, MSDOS.SYS, COMMAND.COM
+#                                       (or IBMBIO.COM, IBMDOS.COM, COMMAND.COM)
+#   MINDSET_AUTOEXEC="px3_mnd /vb /ab"  Write AUTOEXEC.BAT (use 1 for default "px3_mnd /vb /ab")
+# Note: when MINDSET_BOOT is set, -k preserves MS-DOS 2.x boot code/messages at bytes 0x20..0x3D
+# and the volume label is applied AFTER copying IO.SYS/MSDOS.SYS so they stay at dir entries 0..1.
+MINDSET_AUTOEXEC_CMD := $(if $(filter 1,$(MINDSET_AUTOEXEC)),px3_mnd /vb /ab,$(MINDSET_AUTOEXEC))
+
+define FORMAT_MINDSET_FLOPPY
+	@if [ -n "$(MINDSET_BOOT)" ]; then \
+		mformat -i $@ -C -f $(1) -B "$(MINDSET_BOOT)" -k; \
+	else \
+		mformat -i $@ -C -f $(1) -v "PX3-MND" -N "$(2)"; \
+	fi
+	@if [ -n "$(MINDSET_DOS_DIR)" ]; then \
+		set -e; \
+		for syspair in "IO.SYS:1" "IBMBIO.COM:1" "MSDOS.SYS:1" "IBMDOS.COM:1" "COMMAND.COM:0"; do \
+			name="$${syspair%%:*}"; hidden="$${syspair##*:}"; \
+			found="$$(find "$(MINDSET_DOS_DIR)" -maxdepth 1 -iname "$$name" -print -quit)"; \
+			if [ -n "$$found" ]; then \
+				$(MCOPYOPTS) mcopy -i $@ "$$found" "::$$name"; \
+				if [ "$$hidden" = "1" ]; then mattrib -i $@ +s +h +r "::$$name"; fi; \
+			fi; \
+		done; \
+	fi
+	@if [ -n "$(MINDSET_BOOT)" ]; then \
+		mlabel -i $@ ::PX3-MND; \
+	fi
+	@if [ -n "$(MINDSET_AUTOEXEC_CMD)" ]; then \
+		printf '@echo off\r\n%s\r\n' "$(MINDSET_AUTOEXEC_CMD)" > $@.autoexec.bat; \
+		$(MCOPYOPTS) mcopy -i $@ $@.autoexec.bat ::AUTOEXEC.BAT; \
+		rm -f $@.autoexec.bat; \
+	fi
+endef
+
+build/mindset_360.img: assets_mindset build/px3_mnd.com $(MINDSET_BOOT)
 	rm -f $@
-	mformat -i $@ -C -f 360 -v "PX3-MND" -N "8B03360D"
+	$(call FORMAT_MINDSET_FLOPPY,360,8B03360D)
 	$(MCOPYOPTS) mcopy -i $@ build/px3_mnd.com ::px3_mnd.com
 	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
 	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
 	set -e; $(foreach file,$(MINDSET_ASSETS),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
-build/mindset_720.img: assets_mindset build/px3_mnd.com
+build/mindset_720.img: assets_mindset build/px3_mnd.com $(MINDSET_BOOT)
 	rm -f $@
-	mformat -i $@ -C -f 720 -v "PX3-MND" -N "8B03720D"
+	$(call FORMAT_MINDSET_FLOPPY,720,8B03720D)
 	$(MCOPYOPTS) mcopy -i $@ build/px3_mnd.com ::px3_mnd.com
 	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
 	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
