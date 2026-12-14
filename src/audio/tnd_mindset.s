@@ -209,9 +209,13 @@ mindset_csp_init:
 ;       native track's frame-0 custom sine masks. Voice 4 (game SFX) is left untouched.
 ssy_mindset_csp_init:
         cmp     byte [cs:is_mindset],1
-        jne     .ret_early
+        je      .is_mnd
+        ret
+.is_mnd:
         cmp     byte [cs:mindset_csp_mode_set],1
-        jne     mindset_csp_init        ; modes not programmed yet -> full init
+        je      .mode_ready
+        jmp     mindset_csp_init        ; modes not programmed yet -> full init
+.mode_ready:
         push    ax,cx,di,es
         inc     byte [cs:mindset_csp_lock]
 
@@ -261,7 +265,9 @@ ssy_mindset_csp_init:
 ;       Silence all music and SFX voices on Mindset CSP(s) and clear modulation regs.
 mindset_csp_shut:
         cmp     byte [cs:is_mindset],1
-        jne     .ret_early
+        je      .is_mnd
+        ret
+.is_mnd:
         push    ax,bx,cx,si,es
         inc     byte [cs:mindset_csp_lock]
 
@@ -371,7 +377,9 @@ mindset_csp_flush:
 ;       Virtual regs SSY_CH_REGS[0..21] ($D8..$ED) -> CSP modulation/envelope/noise/sine regs.
 ssy_mindset_csp_update:
         cmp     byte [cs:is_mindset],1
-        jne     .ret_early
+        je      .is_mnd
+        ret
+.is_mnd:
 
         ; --- 1. On-board CSP Mode 1 Voices 1..3 (Streams 1..3) ---
         mov     di,SSY_CH_VARS+(1*CH_STRUCT_SIZE)
@@ -573,7 +581,9 @@ mindset_sn_to_mode2:
 ;       al: SN76489 command/data byte
 mindset_out_c0_emu:
         cmp     byte [cs:is_mindset],1
-        jne     .ret_early
+        je      .is_mnd
+        ret
+.is_mnd:
         pushf
         push    ax,bx,cx,dx
 
@@ -592,7 +602,7 @@ mindset_out_c0_emu:
         and     bx,0fh
         mov     al,[cs:mindset_vol_lut+bx]
         cmp     al,[cs:mindset_csp_regs+10]
-        je      .done
+        je      .done_mid
         mov     [cs:mindset_csp_regs+10],al
         or      word [cs:mindset_csp_dirty_main],0040h
         jmp     .done
@@ -609,15 +619,16 @@ mindset_out_c0_emu:
         or      word [cs:mindset_csp_dirty_main],0080h
 .v2_stereo:
         cmp     byte [cs:mindset_has_stereo],1
-        jne     .done
+        jne     .done_mid
         ; 3/4 stereo fill on right channel for balanced width
         mov     bl,al
         shr     bl,2
         sub     al,bl
         cmp     al,[cs:mindset_csp_stereo_regs+11]
-        je      .done
+        je      .done_mid
         mov     [cs:mindset_csp_stereo_regs+11],al
         or      word [cs:mindset_csp_dirty_stereo],0080h
+.done_mid:
         jmp     .done
 
 .not_v2:
@@ -632,12 +643,12 @@ mindset_out_c0_emu:
         or      word [cs:mindset_csp_dirty_main],0100h
 .v3_stereo:
         cmp     byte [cs:mindset_has_stereo],1
-        jne     .done
+        jne     .done_mid
         mov     bl,al
         shr     bl,2
         sub     al,bl
         cmp     al,[cs:mindset_csp_stereo_regs+12]
-        je      .done
+        je      .done_mid
         mov     [cs:mindset_csp_stereo_regs+12],al
         or      word [cs:mindset_csp_dirty_stereo],0100h
         jmp     .done
@@ -652,24 +663,25 @@ mindset_out_c0_emu:
 
 .not_nctrl:
         cmp     al,70h                  ; Noise attenuation
-        jne     .done
+        jne     .done_mid
         mov     bl,ah
         and     bx,0fh
         mov     al,[cs:mindset_vol_lut+bx]
         mov     [cs:mindset_noise_vol],al
         cmp     byte [cs:mindset_has_stereo],1
-        jne     .done
+        jne     .done_mid
         cmp     al,[cs:mindset_csp_stereo_regs+10]
-        je      .done
+        je      .done_mid
         mov     [cs:mindset_csp_stereo_regs+10],al
         or      word [cs:mindset_csp_dirty_stereo],0040h
+.done_mid2:
         jmp     .done
 
 .second_byte:
         ; Combine first_byte (low 4 bits) + second_byte (high 6 bits) -> 10-bit divider in AX
         mov     dl,[cs:mindset_tnd_first_byte]
         test    dl,10h                  ; data byte after an attenuation latch?
-        jnz     .done                   ; not a tone frequency -> ignore
+        jnz     .done_mid2              ; not a tone frequency -> ignore
         and     al,3fh
         mov     ah,0
         shl     ax,4
@@ -684,12 +696,12 @@ mindset_out_c0_emu:
         cmp     cl,20h                  ; Tone 2 (A0h..AFh)
         je      .tone2
         test    cl,cl                   ; Tone 1 (80h..8Fh)
-        jnz     .done
+        jnz     .done_mid2
 
         ; Tone 1 frequency -> On-board Voice 1 (regs 2..3, dirty bit 2 = 0004h)
         call    mindset_sn_to_mode1
         cmp     ax,[cs:mindset_csp_regs+2]
-        je      .done
+        je      .done_mid2
         mov     [cs:mindset_csp_regs+2],ax
         or      word [cs:mindset_csp_dirty_main],0004h
         jmp     .done
@@ -838,9 +850,10 @@ mindset_csp_sfx_update:
 .sfx_vol:
         mov     al,0ffh                 ; full-scale SFX volume (no TDM clipping)
         cmp     al,[cs:mindset_csp_regs+13]
-        je      .flush
+        je      .sfx_done
         mov     [cs:mindset_csp_regs+13],al
         or      word [cs:mindset_csp_dirty_main],0200h
+.sfx_done:
         jmp     .flush
 
 .sfx_off:

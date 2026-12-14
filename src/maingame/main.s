@@ -27,6 +27,9 @@
 
 [bits 16]
 [org 100h]
+%ifndef MINDSET_ONLY
+[cpu 8086]
+%endif
 
 ; CODE SEGMENT
         jmp     planetx3_start
@@ -365,7 +368,9 @@ EXITPROG:
         inc     di
         test    al,al                   ; is al=0?
         je      .E0                     ; exit if so
-        int     29h                     ; DOS fast character I/O
+        mov     dl,al
+        mov     ah,02h                  ; DOS character output (INT 29h is 0000:0000 on Mindset MS-DOS 2.11)
+        int     21h
         jmp     .M0
         push    di                      ; restore stack
 
