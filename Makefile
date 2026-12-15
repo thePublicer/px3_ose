@@ -126,6 +126,17 @@ music_speaker: $(addprefix build/assets/, $(MUSIC_SPEAKER))
 
 music_tandy: $(addprefix build/assets/, $(MUSIC_TANDY))
 
+# Optional native 6-voice Mindset CSP soundtrack conversion (MINDSET_MUSIC=csp):
+# Upgrades assets/t_*.bin into native DEVICE_MINDSET_CSP=4 tracks via tools/mid2csp.py
+ifeq ($(MINDSET_MUSIC),csp)
+build/assets/t_%.bin: assets/t_%.bin tools/mid2csp.py
+	mkdir -p build/assets
+	$(PYTHON3) tools/mid2csp.py $< $(CSP_FLAGS) --zx7 -o $@
+endif
+
+mindset_music_csp:
+	$(MAKE) MINDSET_MUSIC=csp music_tandy
+
 music_sc55: $(addprefix build/assets/, $(MUSIC_SC55))
 
 music_mt32: $(addprefix build/assets/, $(MUSIC_MT32))
@@ -332,7 +343,7 @@ build/full1200.img: assets build/px3_ose.com
 	$(foreach file,$(SOUND),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 	$(foreach file,$(MUSIC_MIDI),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
-.PHONY: default_target clean mindset assets_mindset mindset_assets px3_mindset mindset_full mindset_dir graphics_320x200_mnd dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
+.PHONY: default_target clean mindset assets_mindset mindset_assets mindset_music_csp px3_mindset mindset_full mindset_dir graphics_320x200_mnd dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
 
 clean:
 	rm -f build/map.txt build/map_mnd.txt

@@ -15,9 +15,9 @@ Because DOSBox does not emulate Mindset hardware (`INT EEh`/`INT EFh`, native 80
 
 ## 2. Mindset Port Enhancements
 
-- [ ] **Native Mindset CSP soundtrack**: Convert Planet X3's tracks into dedicated 6-voice `DEVICE_MINDSET_CSP = 4` tracks using `tools/mid2csp.py` and audition them with `tools/mindset_csp_sim.py` and on hardware/MiSTer.
+- [x] **Native Mindset CSP soundtrack**: Added `MINDSET_MUSIC=csp` / `make mindset_music_csp` in `Makefile` and batch directory conversion in `tools/mid2csp.py` to upgrade all Planet X3 `T_*.BIN` (or `*.mid`) tracks to native 6-voice `DEVICE_MINDSET_CSP = 4` tracks; verified with `tools/mindset_csp_sim.py` (stereo + mono).
 - [x] **Graphics Coprocessor (GCP) acceleration**: Offloaded 16×16×4bpp tile blits (`i_plot_tile_mindset`), UI/playfield scrolling (`scroll_up_mindset`), and 2D rectangle fills (`clear_rect_mindset` / `clear_rect_white_mindset`) directly to Mindset's GCP hardware mailbox (`B800:7D74..7D7B` / port `8300h`); verified on `Mindset_Rust`.
-- [ ] **Mindset mouse / joystick support**: Check whether Mindset's native mouse/joystick BIOS services can be wired into the existing input layer.
+- [x] **Mindset mouse / joystick support**: Added `src/system/mndinput.s` polling BIOS `INT EEh AH=1Fh` for Port A Joystick + Port B Mouse across menus, playfield, and browse mode; verified both `--joy` and `--mouse` in `Mindset_Rust`.
 - [x] **Bootable Mindset floppy image (`Makefile`)**: Added `MINDSET_BOOT` (`mformat -B -k`), `MINDSET_DOS_DIR` (`IO.SYS`/`MSDOS.SYS`/`COMMAND.COM` installed first with `+s +h +r`), and `MINDSET_AUTOEXEC` (`AUTOEXEC.BAT`); verified cold-booting directly from Drive `A:` into `PX3_MND /vb /ab` on `Mindset_Rust`.
 - [ ] **Automated simulator regression test**: Add a small test script that runs `tools/mid2csp.py --demo` → `tools/mindset_csp_sim.py` (stereo + mono) to catch audio regressions in CI.
 

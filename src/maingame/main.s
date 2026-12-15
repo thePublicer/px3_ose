@@ -44,6 +44,7 @@
 %endif
 %include "choice.s"                     ; Simple menu-get-keystroke function
 %include "soundsup.s"                   ; Supplimental sound vars and code
+%include "mndinput.s"                   ; Mindset native joystick (Port A) & mouse (Port B) input
 %include "cmdline.s"                    ; command line parser
 
 planetx3_start:

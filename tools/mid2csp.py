@@ -1171,12 +1171,63 @@ def generate_demo_csp(num_streams: int = 6, compress: bool = True) -> Tuple[byte
     return packed, info
 
 
+def _convert_single_file(in_path: str, out_path: str, args: argparse.Namespace) -> None:
+    with open(in_path, "rb") as f:
+        raw = f.read()
+    if raw[:4] == b"MThd":
+        packed, info = convert_midi_to_csp(
+            raw,
+            lpf_fold_hz=args.lpf_fold,
+            vibrato=not args.no_vibrato,
+            max_seconds=args.max_sec,
+            num_streams=args.streams,
+            compress=not args.no_pack,
+        )
+    else:
+        packed, info = convert_tandy_to_csp(
+            raw,
+            lpf_fold_hz=args.lpf_fold,
+            vibrato=not args.no_vibrato,
+            num_streams=args.streams,
+            compress=not args.no_pack,
+        )
+    _write_csp_output(packed, info, out_path, args.zx7)
+
+
+def _write_csp_output(packed: bytes, info: dict, out_path: str, use_zx7: bool) -> None:
+    if len(packed) > MAX_SONG_BYTES:
+        print(
+            f"WARNING: Uncompressed size {len(packed)} bytes exceeds px3_ose ssy_mus_data_size ({MAX_SONG_BYTES} bytes)! "
+            f"Try --streams 4 or --max-sec to fit within 32 KiB.",
+            file=sys.stderr,
+        )
+
+    out_bytes = compress_zx7(packed) if use_zx7 else packed
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with open(out_path, "wb") as f:
+        f.write(out_bytes)
+
+    zx7_note = f", ZX7={len(out_bytes)} B" if use_zx7 else ""
+    pack_note = (
+        f"packed={info['size_bytes']} B (flat={info['flat_bytes']} B, "
+        f"-{100.0 * (1.0 - info['size_bytes'] / max(1, info['flat_bytes'])):.1f}%)"
+        if info["size_bytes"] < info["flat_bytes"]
+        else f"raw={info['size_bytes']} B"
+    )
+    print(
+        f"[mid2csp] {info['source']} -> {out_path}: "
+        f"{info['frames']} frames ({info['duration_sec']:.2f}s @ {TICK_HZ:.2f} Hz), "
+        f"{info['streams']} streams, voices={info['voices_used']}, "
+        f"{pack_note}{zx7_note}"
+    )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="Convert MIDI (.mid) or Tandy (T_*.BIN) tracks to native Mindset CSP (DEVICE_MINDSET_CSP = 4) for px3_ose."
+        description="Convert MIDI (.mid) or Tandy (T_*.BIN) tracks (or a directory of tracks) to native Mindset CSP (DEVICE_MINDSET_CSP = 4) for px3_ose."
     )
-    ap.add_argument("input", nargs="?", help="Input .mid or T_*.BIN file (omit with --demo)")
-    ap.add_argument("-o", "--output", required=True, help="Output .bin file (drop-in replacement for T_*.BIN on Mindset)")
+    ap.add_argument("input", nargs="?", help="Input .mid, T_*.BIN file, or directory of soundtrack files (omit with --demo)")
+    ap.add_argument("-o", "--output", required=True, help="Output .bin file (or output directory when input is a directory)")
     ap.add_argument("--demo", action="store_true", help="Generate built-in 6-voice Mindset CSP showcase song")
     ap.add_argument("--zx7", action="store_true", help="Compress output with z88dk-zx7 for direct use in px3_ose")
     ap.add_argument("--no-vibrato", action="store_true", help="Disable subtle hardware FM vibrato on Voice 1")
@@ -1199,54 +1250,35 @@ def main() -> int:
 
     if args.demo:
         packed, info = generate_demo_csp(num_streams=args.streams, compress=not args.no_pack)
-    else:
-        if not args.input:
-            ap.error("Provide an input .mid or T_*.BIN file, or pass --demo")
-        with open(args.input, "rb") as f:
-            raw = f.read()
-        if raw[:4] == b"MThd":
-            packed, info = convert_midi_to_csp(
-                raw,
-                lpf_fold_hz=args.lpf_fold,
-                vibrato=not args.no_vibrato,
-                max_seconds=args.max_sec,
-                num_streams=args.streams,
-                compress=not args.no_pack,
-            )
-        else:
-            packed, info = convert_tandy_to_csp(
-                raw,
-                lpf_fold_hz=args.lpf_fold,
-                vibrato=not args.no_vibrato,
-                num_streams=args.streams,
-                compress=not args.no_pack,
-            )
+        _write_csp_output(packed, info, args.output, args.zx7)
+        return 0
 
-    if len(packed) > MAX_SONG_BYTES:
-        print(
-            f"WARNING: Uncompressed size {len(packed)} bytes exceeds px3_ose ssy_mus_data_size ({MAX_SONG_BYTES} bytes)! "
-            f"Try --streams 4 or --max-sec to fit within 32 KiB.",
-            file=sys.stderr,
-        )
+    if not args.input:
+        ap.error("Provide an input .mid, T_*.BIN file, or directory, or pass --demo")
 
-    out_bytes = compress_zx7(packed) if args.zx7 else packed
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    with open(args.output, "wb") as f:
-        f.write(out_bytes)
+    if os.path.isdir(args.input):
+        os.makedirs(args.output, exist_ok=True)
+        entries = sorted(os.listdir(args.input))
+        targets = [
+            name for name in entries
+            if (name.lower().startswith("t_") and name.lower().endswith(".bin"))
+            or name.lower().endswith(".mid")
+        ]
+        if not targets:
+            print(f"No t_*.bin or *.mid soundtrack files found in {args.input}", file=sys.stderr)
+            return 1
+        for name in targets:
+            in_path = os.path.join(args.input, name)
+            if name.lower().endswith(".mid"):
+                stem = os.path.splitext(name)[0]
+                out_name = (stem if stem.lower().startswith("t_") else f"t_{stem}") + ".bin"
+            else:
+                out_name = name
+            _convert_single_file(in_path, os.path.join(args.output, out_name), args)
+        print(f"[mid2csp] Converted {len(targets)} soundtrack file(s) into {args.output}")
+        return 0
 
-    zx7_note = f", ZX7={len(out_bytes)} B" if args.zx7 else ""
-    pack_note = (
-        f"packed={info['size_bytes']} B (flat={info['flat_bytes']} B, "
-        f"-{100.0 * (1.0 - info['size_bytes'] / max(1, info['flat_bytes'])):.1f}%)"
-        if info["size_bytes"] < info["flat_bytes"]
-        else f"raw={info['size_bytes']} B"
-    )
-    print(
-        f"[mid2csp] {info['source']} -> {args.output}: "
-        f"{info['frames']} frames ({info['duration_sec']:.2f}s @ {TICK_HZ:.2f} Hz), "
-        f"{info['streams']} streams, voices={info['voices_used']}, "
-        f"{pack_note}{zx7_note}"
-    )
+    _convert_single_file(args.input, args.output, args)
     return 0
 
 

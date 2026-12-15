@@ -474,8 +474,22 @@ show_menu:
         mov     byte [MENU_SEL],0
         call    display_menu
         .L1:                            ; intro menu getkey
+        cmp     byte [cs:is_mindset],1
+        je      .mindset_wait
         xor     ah,ah                   ; ah = 0
-        int     16h                     ; Wait for a keystroke
+        int     16h                     ; Wait for a keystroke (IBM PC)
+        jmp     .have_key
+        .mindset_wait:
+        mov     ah,1
+        int     16h                     ; check keyboard buffer
+        jnz     .mindset_read_key
+        call    mindset_poll_menu_input ; check Mindset joystick/mouse
+        jnz     .have_key
+        jmp     .mindset_wait
+        .mindset_read_key:
+        xor     ah,ah
+        int     16h
+        .have_key:
         cmp     ah,048h                 ; Up arrow
         jne     .L5
         call    move_menu_selection_up

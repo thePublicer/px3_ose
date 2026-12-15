@@ -767,9 +767,14 @@ BROWSE_LOOP:
         BWLP01:
         mov     ah,1
         int     16h                     ; check keyboard buffer
+        jnz     .bw_read_key
+        call    mindset_poll_game_input ; check Mindset joystick/mouse
         jz      BROWSE_LOOP
+        jmp     .bw_have_key
+.bw_read_key:
         xor     ah,ah                   ; ah = 0
         int     16h                     ; Wait for a keystroke
+.bw_have_key:
         cmp     ah,048h                 ; Up arrow
         jne     .L5
         call    BROWSE_UP
@@ -828,9 +833,14 @@ MAINLOOP:
 ML000:
         mov     ah,01
         int     16h                     ; check keyboard buffer
+        jnz     .ml_read_key
+        call    mindset_poll_game_input ; check Mindset joystick/mouse
         jz      MAINLOOP
+        jmp     .ml_have_key
+.ml_read_key:
         xor     ah,ah                   ; ah = 0
         int     16h                     ; Wait for a keystroke
+.ml_have_key:
         cmp     ah,048h                 ; Up arrow
         jne     ML001
         call    MOVEUP
