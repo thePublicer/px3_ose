@@ -40,9 +40,9 @@ GIT_MODIFIED = "'$(shell git diff --quiet HEAD src/* || echo " + mods")'"
 
 # synthesize a time stamp from the HEAD commit's author date and the version number (i.e. most recent tag) interpreted as time of day
 # this time stamp will be used for all files on all generated disk images
-GIT_TIME_FROM_TAG = $(shell (git describe --abbrev=0 2>/dev/null || echo 00:00:00) | sed -rE -e 's/^([0-9])\./0\1./' -e 's/\.([0-9])\./.0\1./' -e 's/\.([0-9])$$/.0\1/' -e 's/\./:/g')
+GIT_TIME_FROM_TAG = $(shell (git describe --abbrev=0 2>/dev/null || echo 00:00:00) | sed -E -e 's/^([0-9])\./0\1./' -e 's/\.([0-9])\./.0\1./' -e 's/\.([0-9])$$/.0\1/' -e 's/\./:/g')
 DATE_ISO = $(shell git show -s --format=%cs)T$(GIT_TIME_FROM_TAG)+00:00
-DATE_UNIX = $(shell date -d $(DATE_ISO) +%s)
+DATE_UNIX = $(shell $(PYTHON3) -c "from datetime import datetime; print(int(datetime.fromisoformat('$(DATE_ISO)').timestamp()))")
 
 # pass version strings to yasm and sneak in some compatibility headers
 YASM_FLAGS := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map.txt -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s -P emu80186.s
@@ -127,11 +127,26 @@ music_speaker: $(addprefix build/assets/, $(MUSIC_SPEAKER))
 music_tandy: $(addprefix build/assets/, $(MUSIC_TANDY))
 
 # Optional native 6-voice Mindset CSP soundtrack conversion (MINDSET_MUSIC=csp):
-# Upgrades assets/t_*.bin into native DEVICE_MINDSET_CSP=4 tracks via tools/mid2csp.py
+# Upgrades assets/t_*.bin into native DEVICE_MINDSET_CSP=4 tracks via tools/mid2csp.py.
+# Mode stamp ensures switching between tandy and csp always rebuilds build/assets/t_*.bin.
 ifeq ($(MINDSET_MUSIC),csp)
-build/assets/t_%.bin: assets/t_%.bin tools/mid2csp.py
+build/assets/.mindset_music_csp:
+	mkdir -p build/assets
+	rm -f build/assets/.mindset_music_tandy $(addprefix build/assets/, $(MUSIC_TANDY))
+	touch $@
+
+build/assets/t_%.bin: assets/t_%.bin tools/mid2csp.py build/assets/.mindset_music_csp
 	mkdir -p build/assets
 	$(PYTHON3) tools/mid2csp.py $< $(CSP_FLAGS) --zx7 -o $@
+else
+build/assets/.mindset_music_tandy:
+	mkdir -p build/assets
+	rm -f build/assets/.mindset_music_csp $(addprefix build/assets/, $(MUSIC_TANDY))
+	touch $@
+
+build/assets/t_%.bin: assets/t_%.bin build/assets/.mindset_music_tandy
+	mkdir -p build/assets
+	$(ZX7) -f $< $@
 endif
 
 mindset_music_csp:
