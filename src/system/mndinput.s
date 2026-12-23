@@ -28,6 +28,12 @@
 ; INT 16h AX keycodes so all existing menus, playfield movement, and browse mode work
 ; seamlessly alongside the keyboard. Safe no-op (ZF=1) when not running on a Mindset.
 
+%ifdef TANDY2K_ONLY
+mindset_poll_game_input:
+mindset_poll_menu_input:
+        xor     ax,ax
+        ret
+%else
 MND_MOUSE_THRESH        equ     8       ; mouse counts per cursor step (~16 px = 1 tile)
 MND_JOY_INIT_DELAY      equ     12      ; ~165 ms initial repeat delay @ 72.79 Hz
 MND_JOY_REPEAT_DELAY    equ     8       ; ~110 ms held repeat interval @ 72.79 Hz
@@ -217,3 +223,4 @@ mindset_poll_input:
         or      ax,ax                   ; ZF = 0
         pop     si,dx,cx,bx
         ret
+%endif ; !TANDY2K_ONLY

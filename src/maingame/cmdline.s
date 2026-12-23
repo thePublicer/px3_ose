@@ -211,7 +211,7 @@ parse_arg_c:
 parse_arg_o:
         call    read_arg_char
         mov     [cmd_arg_o],al
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     al,'2'
         jne     .not2
         ; use CGA instead of CG2 tile set for Monochrome CGA mode

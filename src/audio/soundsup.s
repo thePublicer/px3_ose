@@ -37,6 +37,13 @@ SOUNDMENU               db      "ab"
                         db      "a-None",13,10
                         db      "b-Mindset CSP",13,10
                         db      "$"
+%elifdef TANDY2K_ONLY
+SOUNDMENU               db      "ab"
+                        db      10,"Choose audio device (Tandy 2000): (/a)",13,10
+                        db      "--------------------------------------",13,10
+                        db      "a-None",13,10
+                        db      "b-Tandy 2000 Speaker",13,10
+                        db      "$"
 %else
 SOUNDMENU               db      "ak"
                         db      10,"Choose audio device for music: (/a)",13,10
@@ -163,7 +170,7 @@ ask_sound:
         mov     bh,0
         mov     bl,al
         sub     bx,'a'
-%ifdef MINDSET_ONLY
+%ifdef SINGLE_PLATFORM_ONLY
         cmp     bx,2                    ; highest sound device number
 %else
         cmp     bx,11                   ; highest sound device number
@@ -172,7 +179,7 @@ ask_sound:
         shl     bx,1
         mov     si,[.block_addr_lut+bx]
         call    set_music_mode_vars
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     word [cmd_arg_p],0      ; check for port override option
         je      .no_port_override
         mov     ax,[cmd_arg_p]
@@ -191,6 +198,9 @@ ask_sound:
 %ifdef MINDSET_ONLY
 .block_addr_lut dw      music_mode_vars
                 dw      music_mode_vars_mindset
+%elifdef TANDY2K_ONLY
+.block_addr_lut dw      music_mode_vars
+                dw      music_mode_vars_speaker
 %else
 .block_addr_lut dw      music_mode_vars
                 dw      music_mode_vars_speaker
@@ -242,7 +252,7 @@ set_sound:
 
         ; init sound
         call    ssy_init
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         mov     dx,[ADLIB_PORT]         ; 0=adlib, otherwise LPT port
         call    ssy_opl_output          ; enable OPL2LPT
 %endif

@@ -103,7 +103,7 @@ force_draw_entire_screen:
         ; fall through to DRAW_ENTIRE_SCREEN
 
 DRAW_ENTIRE_SCREEN: ; faster routine
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     byte [VIDEO_TRANS],1
         jne     .nontransp
         tcall   draw_entire_screen_with_transparency
@@ -152,7 +152,7 @@ draw_entire_screen_without_transparency:
 tile_to_overwrite       dw      0
 tiles_to_overwrite      resb    19*9
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 draw_entire_screen_with_transparency:
         mov     word [tile_to_overwrite],tiles_to_overwrite
         mov     byte [CURSOR_X],0
@@ -190,7 +190,7 @@ draw_entire_screen_with_transparency:
         cmp     byte [CURSOR_Y],9
         jne     .DES01
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 BROWSE_ERASE_CURSOR:
         call    find_cursor_location
@@ -298,7 +298,7 @@ DRAW_FLYING_OBJECTS:
         mov     [TEMP_A],al
         push    si
         call    find_screen_location
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     byte [VIDEO_TRANS],1
         jne     .L15
         call    plot_tile_transparent_vga
@@ -374,7 +374,7 @@ plot_tile_XY_on_bg:
         mov     byte [TEMP_A],al
         call    find_screen_location
 plot_tile_on_bg:
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     byte [VIDEO_TRANS],1
         je      .transparent
         tcall   plot_tile
@@ -417,7 +417,7 @@ plot_tile:                                      ; used for plotting tile elsewhe
         add     di,[stride_tile]
         ret
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ; description:
 ;       Internal tile plotting routine for Amstrad PC1512 VDU.
 ; parameters:
@@ -532,7 +532,7 @@ i_plot_tile_text:
         mov     cx,1
         mov     dx,-8188
         tcall   i_plot_tile_cga.L1
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 ; description:
 ;       Tile plotting routine for menus.
@@ -567,7 +567,7 @@ plot_tile_in_gui_big:
         call    plot_tile_in_gui
         ret
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ; description:
 ;       Internal tile plotting routine for monochrome EGA.
 ; parameters:
@@ -1067,4 +1067,4 @@ plot_tile_transparent_vga:
         jnz     .L2                     ; if ah not 0, do next row
         pop     ds
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY

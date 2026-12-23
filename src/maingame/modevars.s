@@ -79,6 +79,25 @@ restore_old_mode        dw      restore_old_mode_generic
 converting_sys_to_vid_movsb     dw      emulate_movsb_to_tdy_on_mindset
 convert_tiles           dw      convert_tiles_mindset_tdy
 convert_screen          dw      dummy_func
+%elifdef TANDY2K_ONLY
+plot_cursor             dw      plot_cursor_tandy2k
+plot_cursor_big         dw      plot_cursor_big_tandy2k
+i_plot_tile             dw      i_plot_tile_tandy2k
+plot_string             dw      plot_string_tandy2k
+plot_string_color       dw      plot_string_color_tandy2k
+plot8pix                dw      plot8pix_tandy2k
+scroll_up               dw      scroll_up_tandy2k
+clear_rect              dw      clear_rect_tandy2k
+clear_rect_white        dw      clear_rect_white_tandy2k
+calc_screen_offset      dw      calc_screen_offset_tandy2k
+mode_specific_entry     dw      dummy_func
+mode_specific_string    dw      menu_string_fixed_palette
+set_video_mode          dw      set_video_mode_tandy2k
+restore_old_mode        dw      restore_old_mode_tandy2k
+
+converting_sys_to_vid_movsb     dw      emulate_movsb_to_tdy_on_tandy2k
+convert_tiles           dw      convert_tiles_tandy2k
+convert_screen          dw      dummy_func
 %else
 plot_cursor             dw      plot_cursor_cga
 plot_cursor_big         dw      plot_cursor_big_cga
@@ -105,7 +124,7 @@ mode_vars_end:
 
 ;----------------------------------------
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 
 align   2
 mode_vars_cmp:
@@ -969,8 +988,9 @@ mode_vars_pc1512:
 .convert_tiles          dw      convert_tiles_pc1512
 .convert_screen         dw      convert_screen_pc1512
 
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
+%ifndef TANDY2K_ONLY
 ;----------------------------------------
 
 align   2
@@ -1078,6 +1098,7 @@ mode_vars_mindset:
 .converting_sys_to_vid_movsb    dw      emulate_movsb_to_mnd_on_mindset
 .convert_tiles          dw      dummy_func
 .convert_screen         dw      dummy_func
+%endif ; !TANDY2K_ONLY
 
 %ifndef MINDSET_ONLY
 ;----------------------------------------
@@ -1223,7 +1244,9 @@ music_mode_vars_speaker:
 .ssy_uses_lpt           db      0
 .ssy_default_music_on   db      0
 .ssy_file_name_marker   db      'S'
+%endif ; !MINDSET_ONLY
 
+%ifndef SINGLE_PLATFORM_ONLY
 ;----------------------------------------
 
 align   2
@@ -1351,8 +1374,9 @@ music_mode_vars_mt32:
 .ssy_uses_lpt           db      0
 .ssy_default_music_on   db      1
 .ssy_file_name_marker   db      'M'
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
+%ifndef TANDY2K_ONLY
 ;----------------------------------------
 
 align   2
@@ -1368,6 +1392,7 @@ music_mode_vars_mindset:
 .ssy_uses_lpt           db      0
 .ssy_default_music_on   db      1
 .ssy_file_name_marker   db      'T'
+%endif ; !TANDY2K_ONLY
 
 ;----------------------------------------
 

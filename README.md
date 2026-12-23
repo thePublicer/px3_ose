@@ -114,8 +114,9 @@ python3 tools/mindset_csp_sim.py SOUNDS.BIN --sfx 4 -o sfx_laser.wav
 The universal build (`px3_ose.com`) also includes native support for the **1983 Tandy 2000** (Intel 80186 @ 8 MHz, MS-DOS 2.x, Hi-Res Graphics Board 640×400 8-color planar display, and 1.000 MHz 8253 Channel 0 speaker):
 
 ```
-px3_ose /vt /ab          (640x400 / 8-color Hi-Res + native Tandy 2000 speaker)
-px3_ose /vt /ab /g       (grayscale palette ramp for VM-1 monochrome monitor)
+px3_t2k /va /ab          (Tandy 2000-only build; /vt also accepted)
+px3_ose /vt /ab          (Universal build: 640x400 / 8-color Hi-Res + Tandy 2000 speaker)
+px3_t2k /va /ab /g       (grayscale palette ramp for VM-1 monochrome monitor)
 ```
 
 * **Hardware Detection (`detect_tandy2000` in `src/video/tandy2k.s`)**: probes the Hi-Res board ID at port `0180h` (`02h` when fitted) and non-destructively confirms independent banked VRAM planes at `E000:0000` via port `01A0h` (`01h`/`02h`), with zero false positives on IBM PC/XT/AT, Tandy 1000, or Mindset.
@@ -129,7 +130,7 @@ Building
 Requires `yasm`, `upx` (`upx-ucl`), `z88dk-zx7`/`z88dk-dzx7`, `mtools`, `dos2unix`, and `python3`:
 
 ```bash
-# Universal executable only (all IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad + 1984 Mindset)
+# Universal executable only (IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad + Mindset + Tandy 2000)
 make build/px3_ose.com
 
 # Mindset-only executable (strips non-Mindset video/audio drivers & uses native Intel 80186 opcodes)
@@ -138,7 +139,17 @@ make mindset                 # or: make MINDSET_ONLY=1
 # Mindset-only build WITH game assets (requires Planet X3 assets in assets/)
 make px3_mindset             # or: make mindset_full  /  make MINDSET_ONLY=1 px3_full
 
-# Optional asset build customizations:
+# Tandy 2000-only executable (strips non-Tandy 2000 video/audio drivers & uses native Intel 80186 opcodes)
+make tandy2k                 # or: make TANDY2K_ONLY=1
+
+# Tandy 2000-only build WITH game assets (TDY graphics + speaker music + 720 KiB floppy image)
+make px3_tandy2k             # or: make tandy2k_full  /  make TANDY2K_ONLY=1 px3_full
+make tandy2k_assets          # compress Tandy 2000 assets only (no disk image)
+
+# Optional bootable 720 KiB Tandy 2000 floppy:
+make px3_tandy2k TANDY2K_BOOT=boot.bin TANDY2K_DOS_DIR=dos_sys/ TANDY2K_AUTOEXEC=1
+
+# Optional Mindset asset build customizations:
 make px3_mindset MINDSET_GFX=mnd MND_FLAGS=--dither   # bundle only dithered 4bpp *.MND graphics
 make px3_mindset MINDSET_GFX=tdy                      # bundle only doubled-pixel *.TDY graphics
 make px3_mindset MINDSET_MUSIC=csp                    # convert all T_*.BIN tracks to native 6-voice Mindset CSP
@@ -150,8 +161,9 @@ make mindset_assets                                   # compress/convert Mindset
 make px3_mindset MINDSET_BOOT=boot.bin MINDSET_DOS_DIR=dos_sys/ MINDSET_AUTOEXEC=1
 ```
 
-* `make build/px3_ose.com` produces `build/game_rel.com` (~61.1 KiB) and UPX-packed `build/px3_ose.com` (~26.8 KiB).
-* `make mindset` (`-D MINDSET_ONLY=1`) produces `build/game_mnd.com` (~44.6 KiB) and UPX-packed `build/px3_mnd.com` (~17.8 KiB), saving **~16.1 KiB of conventional RAM** on a stock 256 KiB Mindset M1001.
+* `make build/px3_ose.com` produces `build/game_rel.com` (~62.2 KiB) and UPX-packed `build/px3_ose.com` (~27.6 KiB).
+* `make mindset` (`-D MINDSET_ONLY=1`) produces `build/game_mnd.com` (~44.3 KiB) and UPX-packed `build/px3_mnd.com` (~17.9 KiB), saving **~17.9 KiB of conventional RAM** on a stock 256 KiB Mindset M1001.
+* `make tandy2k` (`-D TANDY2K_ONLY=1`) produces `build/game_t2k.com` (~42.4 KiB) and UPX-packed `build/px3_t2k.com` (~16.6 KiB), saving **~19.8 KiB of conventional RAM** and using native Intel 80186 opcodes. `make px3_tandy2k` outputs `build/tandy2k/` and a 720 KiB floppy image `build/tandy2k_720.img`.
 * `make px3_mindset` (or `make MINDSET_ONLY=1 px3_full`) builds `build/px3_mnd.com` and **only** the game assets needed by Mindset — automatically converting `assets/*.vga` into 32 KiB 4bpp `build/assets/*.mnd` via `tools/vga2mnd.py` (or compressing pre-built `assets/*.mnd` if present) and skipping all CGA/CMP/CG2/CGT/VGA/AdLib/PC-Speaker/MIDI assets. Outputs:
   * `build/mindset/` — ready-to-copy directory containing `px3_mnd.com`, `manual.txt`, `maplist.bin`, `*.mnd`/`*.tdy` graphics, `t_*.bin` music, `map00..13.map`, `tiledat1..3.dat`, `mirrors1..3.dat`, `font.vga`, and `sounds.bin`.
   * `build/mindset_360.img` — single native 360 KiB 5.25" Mindset floppy disk image.

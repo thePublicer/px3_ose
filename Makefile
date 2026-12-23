@@ -4,9 +4,11 @@ ZX7 ?= z88dk-zx7
 PYTHON3 ?= python3
 
 # Set MINDSET_ONLY=1 to build only the 1984 Mindset version (executable, assets, and disk images).
+# Set TANDY2K_ONLY=1 to build only the 1983 Tandy 2000 version (executable, assets, and disk images).
 # MINDSET_GFX controls which Mindset artwork formats are bundled: both (default), mnd, or tdy.
 # MND_FLAGS passes extra flags to tools/vga2mnd.py (e.g. MND_FLAGS=--dither).
 MINDSET_ONLY ?= 0
+TANDY2K_ONLY ?= 0
 MINDSET_GFX ?= both
 MND_FLAGS ?=
 
@@ -47,12 +49,15 @@ DATE_UNIX = $(shell $(PYTHON3) -c "from datetime import datetime; print(int(date
 # pass version strings to yasm and sneak in some compatibility headers
 YASM_FLAGS := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map.txt -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s -P emu80186.s
 YASM_FLAGS_MINDSET := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map_mnd.txt -D MINDSET_ONLY=1 -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s
+YASM_FLAGS_TANDY2K := -I src/3rdparty/ -I src/audio/ -I src/compat/ -I src/maingame/ -I src/system/ -I src/video/ --mapfile=build/map_t2k.txt -D TANDY2K_ONLY=1 -D GIT_TAG=$(GIT_TAG) -D GIT_MODIFIED=$(GIT_MODIFIED) -P symmap.s -P pushpop.s
 
 # environment variables for mtools: no long file names, fixed time stamps, fixed time zone
 MCOPYOPTS := MTOOLS_NO_VFAT=1 SOURCE_DATE_EPOCH=$(DATE_UNIX) TZ=UTC
 
 ifeq ($(MINDSET_ONLY),1)
 default_target: mindset
+else ifeq ($(TANDY2K_ONLY),1)
+default_target: tandy2k
 else
 default_target: build/px3_ose.com
 endif
@@ -78,10 +83,24 @@ build/game_mnd.com: Makefile $(SRC)
 	mkdir -p build
 	yasm -o build/game_mnd.com $(YASM_FLAGS_MINDSET) -f bin src/maingame/main.s
 
+# Tandy 2000-only build (strips non-Tandy 2000 video/audio drivers & uses native Intel 80186 opcodes)
+tandy2k: build/px3_t2k.com
+
+build/px3_t2k.com: build/game_t2k.com
+	rm -f build/px3_t2k.com
+	$(UPX) --8086 -o build/px3_t2k.com build/game_t2k.com
+	touch build/px3_t2k.com
+
+build/game_t2k.com: Makefile $(SRC)
+	mkdir -p build
+	yasm -o build/game_t2k.com $(YASM_FLAGS_TANDY2K) -f bin src/maingame/main.s
+
 # game assets
 
 ifeq ($(MINDSET_ONLY),1)
 assets: assets_mindset
+else ifeq ($(TANDY2K_ONLY),1)
+assets: assets_tandy2k
 else
 assets: graphics maps music tiledesc fonts sound build/assets/manual.txt
 endif
@@ -190,6 +209,7 @@ MINDSET_GFX_FILES := $(TILES_MND) $(SCREENS_MND) $(TILES_TDY) $(SCREENS_TDY)
 endif
 
 MINDSET_ASSETS := $(MINDSET_GFX_FILES) $(MUSIC_TANDY) $(MAPS) $(TILEDESC) $(FONT_MINDSET) $(SOUND)
+TANDY2K_ASSETS := $(TILES_TDY) $(SCREENS_TDY) $(MUSIC_SPEAKER) $(MAPS) $(TILEDESC) font.vga $(SOUND)
 
 graphics_320x200_vga: $(addprefix build/assets/, $(TILES_VGA) $(SCREENS_VGA))
 
@@ -217,14 +237,31 @@ fonts: $(addprefix build/assets/, $(FONTS))
 
 assets_mindset mindset_assets: $(addprefix build/assets/, $(MINDSET_ASSETS)) build/assets/manual.txt
 
+# Tandy 2000-only game assets (TDY graphics + Speaker music + FONT.VGA + maps/sounds)
+
+assets_tandy2k tandy2k_assets: $(addprefix build/assets/, $(TANDY2K_ASSETS)) build/assets/manual.txt
+
 ifeq ($(MINDSET_ONLY),1)
 px3_full: px3_mindset
+else ifeq ($(TANDY2K_ONLY),1)
+px3_full: px3_tandy2k
 else
 px3_full: build/full_720.img build/midi_720.img build/1st_360.img build/2nd_360.img build/midi_360.img build/full1440.img build/full1200.img
 endif
 
 # Mindset-only full package (binary + Mindset assets: ready-to-copy dir + 360K & 720K disk images)
 px3_mindset mindset_full: mindset_dir build/mindset_360.img build/mindset_720.img
+
+# Tandy 2000-only full package (binary + Tandy 2000 assets: ready-to-copy dir + 720K disk image)
+px3_tandy2k tandy2k_full: tandy2k_dir build/tandy2k_720.img
+
+tandy2k_dir: assets_tandy2k build/px3_t2k.com
+	rm -rf build/tandy2k
+	mkdir -p build/tandy2k
+	cp build/px3_t2k.com build/tandy2k/px3_t2k.com
+	cp build/assets/manual.txt build/tandy2k/manual.txt
+	cp assets/maplist.bin build/tandy2k/maplist.bin
+	set -e; $(foreach file,$(TANDY2K_ASSETS),cp build/assets/$(file) build/tandy2k/$(file);)
 
 mindset_dir: assets_mindset build/px3_mnd.com
 	rm -rf build/mindset
@@ -285,6 +322,43 @@ build/mindset_720.img: assets_mindset build/px3_mnd.com $(MINDSET_BOOT)
 	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
 	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
 	set -e; $(foreach file,$(MINDSET_ASSETS),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
+
+# Optional bootable Tandy 2000 720 KiB floppy configuration:
+#   TANDY2K_BOOT=path/to/boot.bin       512-byte Tandy 2000 MS-DOS boot sector (mformat -B -k)
+#   TANDY2K_DOS_DIR=path/to/dos_sys     Directory containing IO.SYS, MSDOS.SYS, COMMAND.COM
+#   TANDY2K_AUTOEXEC="px3_t2k /va /ab"  Write AUTOEXEC.BAT (use 1 for default "px3_t2k /va /ab")
+TANDY2K_AUTOEXEC_CMD := $(if $(filter 1,$(TANDY2K_AUTOEXEC)),px3_t2k /va /ab,$(TANDY2K_AUTOEXEC))
+
+build/tandy2k_720.img: assets_tandy2k build/px3_t2k.com $(TANDY2K_BOOT)
+	rm -f $@
+	@if [ -n "$(TANDY2K_BOOT)" ]; then \
+		mformat -i $@ -C -f 720 -B "$(TANDY2K_BOOT)" -k; \
+	else \
+		mformat -i $@ -C -f 720 -v "PX3-T2K" -N "8B037202"; \
+	fi
+	@if [ -n "$(TANDY2K_DOS_DIR)" ]; then \
+		set -e; \
+		for syspair in "IO.SYS:1" "IBMBIO.COM:1" "MSDOS.SYS:1" "IBMDOS.COM:1" "COMMAND.COM:0"; do \
+			name="$${syspair%%:*}"; hidden="$${syspair##*:}"; \
+			found="$$(find "$(TANDY2K_DOS_DIR)" -maxdepth 1 -iname "$$name" -print -quit)"; \
+			if [ -n "$$found" ]; then \
+				$(MCOPYOPTS) mcopy -i $@ "$$found" "::$$name"; \
+				if [ "$$hidden" = "1" ]; then mattrib -i $@ +s +h +r "::$$name"; fi; \
+			fi; \
+		done; \
+	fi
+	@if [ -n "$(TANDY2K_BOOT)" ]; then \
+		mlabel -i $@ ::PX3-T2K; \
+	fi
+	@if [ -n "$(TANDY2K_AUTOEXEC_CMD)" ]; then \
+		printf '@echo off\r\n%s\r\n' "$(TANDY2K_AUTOEXEC_CMD)" > $@.autoexec.bat; \
+		$(MCOPYOPTS) mcopy -i $@ $@.autoexec.bat ::AUTOEXEC.BAT; \
+		rm -f $@.autoexec.bat; \
+	fi
+	$(MCOPYOPTS) mcopy -i $@ build/px3_t2k.com ::px3_t2k.com
+	$(MCOPYOPTS) mcopy -i $@ build/assets/manual.txt ::manual.txt
+	$(MCOPYOPTS) mcopy -i $@ assets/maplist.bin ::maplist.bin
+	set -e; $(foreach file,$(TANDY2K_ASSETS),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
 # - set serial number with -N
 # - TODO: set boot sector with -B
@@ -358,13 +432,13 @@ build/full1200.img: assets build/px3_ose.com
 	$(foreach file,$(SOUND),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 	$(foreach file,$(MUSIC_MIDI),$(MCOPYOPTS) mcopy -i $@ build/assets/$(file) ::$(file);)
 
-.PHONY: default_target clean mindset assets_mindset mindset_assets mindset_music_csp px3_mindset mindset_full mindset_dir graphics_320x200_mnd dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
+.PHONY: default_target clean mindset assets_mindset mindset_assets mindset_music_csp px3_mindset mindset_full mindset_dir graphics_320x200_mnd tandy2k assets_tandy2k tandy2k_assets px3_tandy2k tandy2k_full tandy2k_dir dosbox_vga dosbox_cga dosbox_tandy dosbox_hercules
 
 clean:
-	rm -f build/map.txt build/map_mnd.txt
+	rm -f build/map.txt build/map_mnd.txt build/map_t2k.txt
 	rm -f build/*.img
 	rm -f build/*.com
-	rm -rf build/mindset
+	rm -rf build/mindset build/tandy2k
 	rm -f build/assets/*.bin
 	rm -f build/assets/*.dat
 	rm -f build/assets/*.map

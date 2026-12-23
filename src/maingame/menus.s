@@ -28,7 +28,7 @@ CLEAR_MENU_WINDOW:
         mov     di,[rect_menu]
         mov     cx,68
         mov     bx,56
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         ; special case: widen for low-res EGA and modified text mode
         cmp     word [set_video_mode],set_video_mode_ega_low
         je      .do_adj
@@ -80,7 +80,7 @@ game_menu_prepare_entries:
         mov     byte [GAME_MENU01+109],"F"
         .after_sound_fx:
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         ; adjust transparency string
         cmp     byte [VIDEO_TRANS],1
         je      .transparency_on
@@ -261,7 +261,7 @@ TOGGLE_SOUNDFX:
         .done:
         ret
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ; description:
 ;       Handler function for the TRANSPARENCY entry.
 TOGGLE_TRANS:
@@ -307,7 +307,7 @@ ROTATE_CGA_PALETTE:
         ; This does nothing on VGA which is why we use BIOS before this.
         cmp     byte [cs:is_mindset],1
         je      .skip_cga_port
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     byte [cs:is_tandy2000],1
         je      .skip_cga_port
 %endif
@@ -345,7 +345,7 @@ toggle_inverted:
         mov     word [plot8pix],plot8pix_cga
         .end:
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 ; data structure for the intro menu
 intro_menu_items:

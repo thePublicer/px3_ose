@@ -27,7 +27,7 @@
 ; NOTE: Some conversion code lives in files dedicated to the respective
 ;       graphics card rather then here.
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ; description:
 ;       Does a single "movsb".
 wrapped_movsb:
@@ -72,14 +72,14 @@ converting_sys_to_vid_movsb_cg2:
         popf
         pop     ax
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 ; description:
 ;       Dummy function for function pointer tables.
 dummy_func:
         ret
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 
 ; description:
 ;       Translates the full TDY tileset to a Plantronics-friendly format.
@@ -483,7 +483,7 @@ fadein_pixel_xfer_ega:
         out     dx,al
         pop     si,dx,ax
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 ; description:
 ;       Convert the VGA font to a format better suited for medium-res. Tandy
@@ -533,7 +533,7 @@ convert_vga_font_for_mtdy_and_atigs:
         pop     di,es
         ret
 
-%ifdef MINDSET_ONLY
+%ifdef SINGLE_PLATFORM_ONLY
 ; description:
 ;       Prepare the color variables for Mindset 4bpp mode (replicates each 4-bit
 ;       palette index across all 4 nibbles without requiring VGA/IRGB LUTs).
@@ -846,4 +846,4 @@ INVERT_SCREEN:
 
         pop     di,es,ds,cx,bx,ax       ; restore what we trashed
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY

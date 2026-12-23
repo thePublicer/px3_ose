@@ -155,6 +155,11 @@ VIDEOMENU               db "ab",10,"Choose Video Mode (Mindset): (/v)",13,10
                         db "a-Mindset         320x200 / 16-color    (doubled pixels)",13,10
                         db "b-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
                         db "$"
+%elifdef TANDY2K_ONLY
+VIDEOMENU               db "aa",10,"Choose Video Mode (Tandy 2000): (/v)",13,10
+                        db "------------------------------------",13,10
+                        db "a-Tandy 2000      640x400 / 8-color",13,10
+                        db "$"
 %else
 VIDEOMENU               db "at",10,"Choose Video Mode: (/v)",13,10
                         db "-----------------------",13,10

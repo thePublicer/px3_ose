@@ -183,7 +183,7 @@ ssy_init:
         mov     ax,word [cs:SSY_SEG]
         mov     ds,ax
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         mov     ax,ssy_adlib_write
         mov     word [SSY_ADLIB_WR],ax
 %endif
@@ -194,7 +194,7 @@ ssy_init:
         mov     al,DEVICE_SPEAKER
         call    _ssy_set_device
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         mov     dx,0
         call    ssy_opl_output
 %endif
@@ -212,15 +212,17 @@ ssy_init:
 ssy_shut:
 
         call    ssy_music_stop
+%ifndef TANDY2K_ONLY
         cmp     byte [cs:is_mindset],1
         jne     .done
         call    mindset_csp_shut
 .done:
+%endif
         ret
 
 
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ;------------------------------------------------------------------------------
 ; set Adlib music output device, music gets stopped
 ; IN: DX=0 for normal Adlib (default)
@@ -254,7 +256,7 @@ _ssy_sao_lpt:
 
         pop     ds
         ret
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
 
 
 
@@ -276,6 +278,7 @@ _ssy_set_device:
 
 .L1:
 
+%ifndef TANDY2K_ONLY
         cmp     al,DEVICE_TANDY
         jne     .L1b
 
@@ -295,10 +298,15 @@ _ssy_set_device:
         jmp     _ss_mp_set_device
 
 .L1c:
+%endif ; !TANDY2K_ONLY
 
 %ifdef MINDSET_ONLY
         mov     ax,ssy_pcspe_init
         mov     bx,mindset_csp_shut
+        mov     cx,dummy_func
+%elifdef TANDY2K_ONLY
+        mov     ax,ssy_pcspe_init
+        mov     bx,ssy_pcspe_shut
         mov     cx,dummy_func
 %else
         cmp     al,DEVICE_NONE
@@ -344,7 +352,7 @@ ssy_music_play:
 
         mov     al,byte [SSY_MUS_DATA]
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
         cmp     al, 5
         jl      .no_midi
         pop     ds
@@ -505,11 +513,13 @@ ssy_sound_stop:
 
         pop     ds
 
+%ifndef TANDY2K_ONLY
         cmp     byte [cs:is_mindset],1
         jne     .pc_speaker
         pop     ax
         tcall   mindset_csp_shut_sfx            ; mute Mindset CSP Voice 4
 .pc_speaker:
+%endif
 %ifndef MINDSET_ONLY
         cmp     byte [cs:is_tandy2000],1
         jne     .ibm_speaker
@@ -629,10 +639,12 @@ _ss_ti_add_effects:
 
 _ss_ti_speaker_output:
 
+%ifndef TANDY2K_ONLY
         cmp     byte [cs:is_mindset],1
         jne     _ss_ti_speaker_pc
         call    mindset_csp_sfx_update
         jmp     _ss_ti_speaker_done
+%endif
 
 _ss_ti_speaker_pc:
 %ifndef MINDSET_ONLY
@@ -887,10 +899,12 @@ _ss_ti_jump_table:
 
 ssy_pcspe_init:
 
+%ifndef TANDY2K_ONLY
         cmp     byte [cs:is_mindset],1
         jne     .pc_init
         tcall   ssy_mindset_csp_init            ; per-song reset (no AH=24h re-send)
 .pc_init:
+%endif
 %ifndef MINDSET_ONLY
         cmp     byte [cs:is_tandy2000],1
         jne     .ibm_init
@@ -908,10 +922,12 @@ ssy_pcspe_init:
 
 ssy_pcspe_shut:
 
+%ifndef TANDY2K_ONLY
         cmp     byte [cs:is_mindset],1
         jne     .pc_shut
         tcall   mindset_csp_shut_sfx
 .pc_shut:
+%endif
 %ifndef MINDSET_ONLY
         cmp     byte [cs:is_tandy2000],1
         jne     .ibm_shut
@@ -1034,7 +1050,7 @@ ssy_tandy_update:
 
 
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ; destroys dx
 ssy_tandy_write:
         mov     dx,[cs:ssy_base_port]
@@ -1072,11 +1088,13 @@ ssy_tndlpt_write:
 
 %include "tnd_cms.s"
 %include "tnd_cmslpt.s"
-%endif ; !MINDSET_ONLY
+%endif ; !SINGLE_PLATFORM_ONLY
+%ifndef TANDY2K_ONLY
 %include "tnd_mindset.s"
+%endif
 
 
-%ifndef MINDSET_ONLY
+%ifndef SINGLE_PLATFORM_ONLY
 ;------------------------------------------------------------------------------
 ; Adlib stuff
 
