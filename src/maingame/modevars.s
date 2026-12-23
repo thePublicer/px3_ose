@@ -1135,7 +1135,7 @@ mode_vars_tandy2k:
 .fadestep_chunks        dw      (4000h / FADESTEPS)     ; FADESTEP chunks totaling 16 KiB TDY screen
 .lfsr_tap_bits          dw      0010000000010101B       ; optimal 2^14 tap bits are 14,5,3,1
 
-.file_exts              db      "VGATDYTDYT2K"
+.file_exts              db      "VGAT2KTDYT2K"
 
 .plot_cursor            dw      plot_cursor_tandy2k
 .plot_cursor_big        dw      plot_cursor_big_tandy2k

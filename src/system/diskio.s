@@ -440,6 +440,14 @@ copyloop_end:
 ; parameters:
 ;       ds:si = filename
 LOAD_SCREEN:
+%ifndef MINDSET_ONLY
+        cmp     si,FILENAME_MENU
+        jne     .not_t2k
+        cmp     word [FILENAME_MENU+5],"T2"
+        jne     .not_t2k
+        jmp     load_title_tandy2k
+        .not_t2k:
+%endif
         push    es
         push    di
 

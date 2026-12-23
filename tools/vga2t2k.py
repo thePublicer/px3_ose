@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-vga2t2k.py - Offline 320x200x8bpp (*.VGA) tileset to dithered 640x400 8-color
-             planar (*.T2K) asset converter for the 1983 Tandy 2000 port.
+vga2t2k.py - Offline 320x200x8bpp (*.VGA) tileset and title screen to dithered
+             640x400 8-color planar (*.T2K) asset converter for the 1983 Tandy
+             2000 port.
 
 Every VGA pixel covers 2x2 pixels of the Tandy 2000's 640x400 screen. The left
 and right pixel may differ, the two scanlines are the same. This keeps a tileset
@@ -11,8 +12,11 @@ i_plot_tile_tandy2k expects, so the game loads it without any conversion:
     3 planes of 16 KiB (bit 0, 1 and 2 of the color index), each with
     256 tiles x 16 rows x 4 bytes (32 pixels, bit 7 = leftmost)
 
-Each tileset has its own 8 of the 16 IRGB colors. They must match
-tandy2k_scene_palettes in src/video/tandy2k.s.
+The title screen (MENU) is 3 planes of 200 rows x 80 bytes. It does not have to
+join up like tiles do, so it uses error diffusion instead of fixed patterns.
+
+Each file has its own 8 of the 16 IRGB colors. They must match
+tandy2k_scene_palettes and tandy2k_palette_title in src/video/tandy2k.s.
 """
 
 from __future__ import annotations
@@ -35,6 +39,11 @@ TILESETS = {
     "2": ((0, 9, 2, 7, 12, 11, 14, 15), 0.07, 3),  # snow: cyan for the ice
     "3": ((0, 9, 2, 7, 12, 6, 14, 15), 0.04, 0),   # desert
 }
+
+# No green, but dark blue and dark red. Bright blue and bright red keep their usual
+# places, because the frame of the game screen fades in with this palette.
+TITLE_PALETTE = (0, 9, 1, 7, 12, 4, 14, 15)
+TITLE_DIFFUSION = 0.9                   # part of the error to pass on; less = calmer
 
 # Pixels of the brighter color for 0..8 eighths, in a cell of 4 pixels x 2 rows.
 # Not nested, so that 2/8 and 6/8 do not turn into horizontal lines.
@@ -128,20 +137,50 @@ def convert_tiles_vga_to_t2k(raw: bytes, palette, penalty: float, hue_weight: fl
     return bytes(out)
 
 
+def convert_title_vga_to_t2k(raw: bytes) -> bytes:
+    """Floyd-Steinberg error diffusion in linear light, alternating direction."""
+    vga_palette = load_vga_palette()
+    colors = [irgb_to_rgb(c) for c in TITLE_PALETTE]
+    linear = [[(v / 255) ** GAMMA for v in c] for c in colors]
+    out = bytearray(3 * 16000)
+    error = [[0.0] * 3 for _ in range(642)]
+    for y in range(200):
+        below = [[0.0] * 3 for _ in range(642)]
+        step = 1 if y % 2 == 0 else -1
+        for x in range(640)[::step]:
+            color = vga_palette[raw[y * 320 + x // 2]]
+            if color == (0, 0, 0):
+                continue                # keep the menu window clean
+            want = [min(1.0, max(0.0, (v / 255) ** GAMMA + TITLE_DIFFUSION * e)) for v, e in zip(color, error[x + 1])]
+            shown = [255 * v ** (1 / GAMMA) for v in want]
+            index = min(range(8), key=lambda i: distance(colors[i], shown))
+            for i in range(3):
+                e = (want[i] - linear[index][i]) / 16
+                error[x + 1 + step][i] += 7 * e
+                below[x + 1 - step][i] += 3 * e
+                below[x + 1][i] += 5 * e
+                below[x + 1 + step][i] += e
+            for plane in range(3):
+                if index >> plane & 1:
+                    out[plane * 16000 + y * 80 + x // 8] |= 0x80 >> (x & 7)
+        error = below
+    return bytes(out)
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Convert TILE1..3.VGA (raw or ZX7) to dithered *.T2K tilesets.")
-    ap.add_argument("input", help="input TILE1.VGA, TILE2.VGA or TILE3.VGA")
+    ap = argparse.ArgumentParser(description="Convert TILE1..3.VGA and MENU.VGA (raw or ZX7) to dithered *.T2K.")
+    ap.add_argument("input", help="input TILE1.VGA, TILE2.VGA, TILE3.VGA or MENU.VGA")
     ap.add_argument("-o", "--output", required=True, help="output *.T2K file (uncompressed)")
     args = ap.parse_args()
 
-    name = re.fullmatch(r"tile([123])\.vga", os.path.basename(args.input), re.I)
+    name = re.fullmatch(r"(?:tile([123])|menu)\.vga", os.path.basename(args.input), re.I)
     if not name:
-        print(f"ERROR: {args.input}: expected a file named TILE1.VGA, TILE2.VGA or TILE3.VGA", file=sys.stderr)
+        print(f"ERROR: {args.input}: expected a file named TILE1.VGA, TILE2.VGA, TILE3.VGA or MENU.VGA", file=sys.stderr)
         return 1
     try:
         with open(args.input, "rb") as f:
             raw, _, _ = decode_input_vga(f.read(), args.input)
-        data = convert_tiles_vga_to_t2k(raw, *TILESETS[name[1]])
+        data = convert_tiles_vga_to_t2k(raw, *TILESETS[name[1]]) if name[1] else convert_title_vga_to_t2k(raw)
     except (OSError, RuntimeError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         return 1

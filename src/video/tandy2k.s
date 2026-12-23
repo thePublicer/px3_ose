@@ -49,8 +49,15 @@ tandy2k_scene_palettes:
         db      0, 9, 2, 7, 12, 11, 14, 15      ; bright cyan instead of brown
         db      0, 9, 2, 7, 12, 6, 14, 15
 
-tandy2k_probe_name:
+; Palette for the dithered title screen MENU.T2K; must match TITLE_PALETTE in
+; tools/vga2t2k.py: dark blue instead of green, dark red instead of brown
+tandy2k_palette_title:
+        db      0, 9, 1, 7, 12, 4, 14, 15
+
+tandy2k_probe_tiles:
         db      "TILE1.T2K",0
+tandy2k_probe_title:
+        db      "MENU.T2K",0
 
 ; 8-level grayscale ramp (/g) for a monochrome monitor on the Hi-Res board (a VM-1 on the
 ; main board only gets plane 0, without the palette):
@@ -154,8 +161,8 @@ detect_tandy2000:
 
 ; description:
 ;       Load the 8-entry Tandy 2000 Hi-Res palette into ports 0180h..018Eh.
-;       Respects /g (grayscale mode). Also called before each full screen bitmap (which is
-;       TDY artwork) fades in, with ds = SCRATCHSEG.
+;       Respects /g (grayscale mode). Without MENU.T2K, also called before each full
+;       screen bitmap (all TDY artwork then) fades in, with ds = SCRATCHSEG.
 set_tandy2k_palette:
         push    ax,cx,dx,si
         mov     si,tandy2k_palette_color
@@ -172,6 +179,13 @@ load_tandy2k_palette:                           ; cs:si = palette; ax, cx, dx, s
         loop    .loop
         pop     si,dx,cx,ax
         ret
+
+; description:
+;       Load the palette of the dithered title screen.
+set_tandy2k_title_palette:
+        push    ax,cx,dx,si
+        mov     si,tandy2k_palette_title
+        jmp     load_tandy2k_palette
 
 ; description:
 ;       Load the palette that belongs to the dithered *.T2K tileset just loaded. The tiles
@@ -215,23 +229,111 @@ set_video_mode_tandy2k:
 
         ; Without *.T2K tilesets in the current directory, use the *.TDY ones: load 16 KiB
         ; into SCRATCHSEG, then convert to 48 KiB planar TILESEG
-        mov     dx,tandy2k_probe_name
-        mov     ax,3d00h
-        int     21h
-        jc      .use_tdy
-        mov     bx,ax
-        mov     ah,3eh
-        int     21h
-        jmp     .done
-.use_tdy:
+        mov     dx,tandy2k_probe_tiles
+        call    .probe
+        jnc     .tiles_done
         mov     ax,[SCRATCHSEG]
         mov     [TILELOADSEG],ax
         mov     word [tileset_size],16384
         mov     word [convert_tiles],convert_tiles_tandy2k
         mov     word [FILENAME_TILES+6],"TD"
         mov     byte [FILENAME_TILES+8],"Y"
-.done:
+.tiles_done:
+
+        ; Likewise for the title screen. With MENU.T2K, load_title_tandy2k and the tilesets
+        ; set the palette, and it stays as it is while other screens fade in over them.
+        mov     dx,tandy2k_probe_title
+        call    .probe
+        jc      .title_tdy
+        mov     word [convert_screen],dummy_func
+        jmp     .title_done
+.title_tdy:
+        mov     word [FILENAME_MENU+5],"TD"
+        mov     byte [FILENAME_MENU+7],"Y"
+.title_done:
+
         pop     es,di,dx,cx,bx,ax
+        ret
+
+; Helper: return with carry set if the file named at ds:dx is not in the current directory
+.probe:
+        mov     ax,3d00h
+        int     21h
+        jc      .probe_done
+        mov     bx,ax
+        mov     ah,3eh
+        int     21h
+        clc
+.probe_done:
+        ret
+
+; description:
+;       Load the dithered title screen MENU.T2K (3 planes of 200 rows x 80 bytes) and fade
+;       it in. It is too big for SCRATCHSEG with 256 KiB of RAM, so it goes to TILESEG,
+;       which is free: every game loads its tileset when it starts.
+; parameters:
+;       ds:si = filename
+load_title_tandy2k:
+        push    es
+        push    di
+        push    word [SCRATCHSEG]
+        mov     bp,[TILESEG]
+        mov     [SCRATCHSEG],bp                 ; decompress in place
+        mov     es,bp
+        xor     di,di
+        mov     cx,48000
+        call    loadfile
+        pop     word [SCRATCHSEG]
+        pop     di
+        pop     es
+
+        call    set_tandy2k_title_palette
+        push    word [converting_sys_to_vid_movsb]
+        mov     word [converting_sys_to_vid_movsb],title_movsb_tandy2k
+        push    ds
+        mov     ds,[TILESEG]
+        xor     si,si
+        mov     di,si
+        call    fadestart
+        pop     ds
+        pop     word [converting_sys_to_vid_movsb]
+        ret
+
+; description:
+;       Fade-in pixel transfer of 8 pixels, 2 scanlines tall, from the title screen in
+;       TILESEG to video memory. Ignores offsets beyond the 16000 bytes of a plane.
+; parameters:
+;       ds: TILESEG
+;       di: offset within a plane
+;       es: 0E000h
+title_movsb_tandy2k:
+        cmp     di,16000
+        jae     .skip
+        push    ax,bx,dx,di
+        mov     bx,di
+        mov     ax,di
+        mov     dl,80
+        div     dl                              ; al = row
+        mul     dl
+        add     di,ax                           ; di = row * 160 + column
+        mov     dx,T2K_PLANE_REG
+        mov     al,T2K_PLANE0
+        out     dx,al
+        mov     al,[bx]
+        mov     [es:di],al
+        mov     [es:di+80],al
+        mov     al,T2K_PLANE1
+        out     dx,al
+        mov     al,[bx+16000]
+        mov     [es:di],al
+        mov     [es:di+80],al
+        mov     al,T2K_PLANE2
+        out     dx,al
+        mov     al,[bx+32000]
+        mov     [es:di],al
+        mov     [es:di+80],al
+        pop     di,dx,bx,ax
+.skip:
         ret
 
 ; description:
@@ -451,6 +553,7 @@ convert_tiles_tandy2k:
 
         pop     bp,di,si,dx,cx,bx,ax
         pop     es,ds
+        call    set_tandy2k_palette
         ret
 
 ; Helper: convert 4 TDY bytes at ds:si into 4 bytes in each of 3 planes at es:di (+0/+4000h/+8000h)

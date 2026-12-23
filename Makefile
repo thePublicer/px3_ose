@@ -125,7 +125,7 @@ build/assets/%.mnd: assets/%.vga tools/vga2mnd.py
 	$(ZX7) -f $@.raw $@
 	rm -f $@.raw
 
-# Tandy 2000 dithered .T2K tilesets, converted from assets/tile?.vga via tools/vga2t2k.py
+# Tandy 2000 dithered .T2K tilesets and title screen, converted from assets/*.vga via tools/vga2t2k.py
 
 build/assets/%.t2k: assets/%.vga tools/vga2t2k.py tools/vga2mnd.py src/video/palsluts.s
 	mkdir -p build/assets
@@ -218,7 +218,7 @@ MINDSET_GFX_FILES := $(TILES_MND) $(SCREENS_MND) $(TILES_TDY) $(SCREENS_TDY)
 endif
 
 MINDSET_ASSETS := $(MINDSET_GFX_FILES) $(MUSIC_TANDY) $(MAPS) $(TILEDESC) $(FONT_MINDSET) $(SOUND)
-TANDY2K_ASSETS := $(TILES_T2K) $(SCREENS_TDY) $(MUSIC_SPEAKER) $(MAPS) $(TILEDESC) font.vga $(SOUND)
+TANDY2K_ASSETS := $(TILES_T2K) menu.t2k screen1.tdy $(MUSIC_SPEAKER) $(MAPS) $(TILEDESC) font.vga $(SOUND)
 
 graphics_320x200_vga: $(addprefix build/assets/, $(TILES_VGA) $(SCREENS_VGA))
 
@@ -246,7 +246,7 @@ fonts: $(addprefix build/assets/, $(FONTS))
 
 assets_mindset mindset_assets: $(addprefix build/assets/, $(MINDSET_ASSETS)) build/assets/manual.txt
 
-# Tandy 2000-only game assets (T2K tiles + TDY screens + Speaker music + FONT.VGA + maps/sounds)
+# Tandy 2000-only game assets (T2K graphics + Speaker music + FONT.VGA + maps/sounds)
 
 assets_tandy2k tandy2k_assets: $(addprefix build/assets/, $(TANDY2K_ASSETS)) build/assets/manual.txt
 
