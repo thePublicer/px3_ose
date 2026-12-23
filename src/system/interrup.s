@@ -91,6 +91,13 @@ MND_T0_CTRL     equ     0ff56h          ; Timer 0 mode/control word
 MND_T0_BIOS_MAX equ     0dfeh           ; Mindset BIOS default: 65217.39 Hz / 3582 = 18.2 Hz
 MND_T0_GAME_MAX equ     896             ; 65217.39 Hz / 896 = 72.79 Hz (4x BIOS tick)
 
+; Tandy 2000: same 80186 Timer 0, but clocked at 2.000 MHz (8 MHz CPU clock / 4), and
+; MS-DOS counts hundredths of a second with it: Max Count A = 20000 -> 100 Hz.
+T2K_T0_GAME_CTRL equ    0e001h          ; EN | INH | INT | CONT (no prescaler)
+T2K_T0_INH      equ     4000h           ; lets a control word write change EN; reads as 0
+T2K_T0_BIOS_MAX equ     20000           ; 2 MHz / 20000 = 100 Hz
+T2K_T0_GAME_MAX equ     13736           ; 2 MHz / 13736 = 145.60 Hz = 2 * 72.80 Hz
+
 
 ; Hook the existing int 08 timer interrupt (8253 PIT on PC, native 80186 Timer 0 on Mindset).
 setup_new_interrupt:
@@ -179,9 +186,10 @@ setup_new_interrupt:
 
 %ifndef MINDSET_ONLY
 .tandy2k_setup:
-        ; Tandy 2000: native Intel 80186 Timer 0 (PCB FF50h..FF56h, EOI FF22h).
-        ; Hook INT 08h and speed up Timer 0 Max Count A by 4x so gameInt runs at
-        ; 4x the DOS/BIOS tick rate while chaining to oldINT08 every 4th tick.
+        ; Tandy 2000: the BIOS tick is 100 Hz, which is not a multiple of the 72.8 Hz that
+        ; the game needs. Timer 0 therefore runs at 2 * 72.8 Hz. gameInt_tandy2k does a game
+        ; tick on every other interrupt and calls the BIOS handler 100 times per second.
+        ; As this is faster than 100 Hz, an interrupt never has to call the BIOS twice.
         push    ax,bx,dx,es
         mov     ax,3508h                ; Get Interrupt Vector 08h
         int     21h
@@ -192,32 +200,24 @@ setup_new_interrupt:
         push    cs
         pop     ds
         mov     ax,2508h                ; Set Interrupt Vector 08h
-        mov     dx,gameInt_mindset
+        mov     dx,gameInt_tandy2k
         int     21h
         pop     ds
 
         mov     dx,MND_T0_MAXA
         in      ax,dx
         mov     word [cs:old_mindset_t0_max],ax
-        cmp     ax,4
-        jb      .t2k_default_rate
-        shr     ax,2                    ; exact 4x BIOS tick rate (preserves IO.SYS prescaler)
-        jmp     .t2k_program_t0
-.t2k_default_rate:
-        ; Fallback if Timer 0 was uninitialized: 2.000 MHz / 27473 = 72.80 Hz
-        mov     ax,27473
         mov     dx,MND_T0_CTRL
-        push    ax
-        mov     ax,0e001h               ; EN | INH | INT | CONT
-        out     dx,ax
-        pop     ax
-.t2k_program_t0:
-        push    ax
+        in      ax,dx
+        mov     word [cs:old_tandy2k_t0_ctrl],ax
         xor     ax,ax
         mov     dx,MND_T0_COUNT
-        out     dx,ax
-        pop     ax
+        out     dx,ax                   ; restart count so it cannot overrun the new max
+        mov     ax,T2K_T0_GAME_MAX
         mov     dx,MND_T0_MAXA
+        out     dx,ax
+        mov     ax,T2K_T0_GAME_CTRL
+        mov     dx,MND_T0_CTRL
         out     dx,ax
 
         pop     es,dx,bx,ax
@@ -275,6 +275,16 @@ restore_old_interrupt_mindset:
         pop     ax
         mov     dx,MND_T0_MAXA
         out     dx,ax
+
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        jne     .ctrl_ok
+        mov     ax,word [cs:old_tandy2k_t0_ctrl]
+        or      ax,T2K_T0_INH
+        mov     dx,MND_T0_CTRL
+        out     dx,ax
+.ctrl_ok:
+%endif
 
         ; Restore previous INT 08h vector
         mov     ax,2508h
@@ -361,6 +371,10 @@ skip_sound_isr:
 doneHousekeeping:
 
 maintainBIOStick:
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      tandy2k_int_end
+%endif
         ; call BIOS tick int. at 18.2 Hz or else the system clock will be wrong
         jmp     far [cs:oldINT08]       ; Old int08 will ACK PIC and return here
 
@@ -369,7 +383,7 @@ exitHandler:
         je      .mindset_eoi
 %ifndef MINDSET_ONLY
         cmp     byte [cs:is_tandy2000],1
-        je      .mindset_eoi
+        je      tandy2k_int_end
 %endif
         push    ax
         mov     al,20h
@@ -395,6 +409,37 @@ exitHandler:
 gameInt_mindset:
         inc     word [cs:mindset_rng_tick]
         jmp     gameInt
+
+%ifndef MINDSET_ONLY
+; Tandy 2000 INT 08h handler (native 80186 Timer 0 at 145.6 Hz).
+gameInt_tandy2k:
+        xor     byte [cs:tandy2k_int_phase],1
+        jz      tandy2k_int_end
+        inc     word [cs:mindset_rng_tick]
+        jmp     gameInt                 ; continues at tandy2k_int_end
+
+; Every Tandy 2000 timer interrupt ends here. Calls the BIOS handler, if a BIOS tick
+; (20000 timer clocks) has passed since the last one. It keeps the time of day.
+tandy2k_int_end:
+        add     word [cs:tandy2k_bios_clocks],T2K_T0_GAME_MAX
+        cmp     word [cs:tandy2k_bios_clocks],T2K_T0_BIOS_MAX
+        jb      .eoi
+        sub     word [cs:tandy2k_bios_clocks],T2K_T0_BIOS_MAX
+        jmp     far [cs:oldINT08]       ; old INT 08h will send the EOI and return
+.eoi:
+        push    ax
+        push    dx
+        mov     ax,MND_EOI_TIMER0
+        mov     dx,MND_EOI_REG
+        out     dx,ax
+        pop     dx
+        pop     ax
+        iret
+
+tandy2k_int_phase       db      0
+tandy2k_bios_clocks     dw      0       ; timer clocks since the last BIOS tick
+old_tandy2k_t0_ctrl     dw      0
+%endif ; !MINDSET_ONLY
 
 ; gameHousekeepingInt variables -- keep in same segment as int. code
 BG_TIMER_MAIN           db      0

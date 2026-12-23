@@ -116,12 +116,12 @@ The universal build (`px3_ose.com`) also includes native support for the **1983 
 ```
 px3_t2k /va /ab          (Tandy 2000-only build; /vt also accepted)
 px3_ose /vt /ab          (Universal build: 640x400 / 8-color Hi-Res + Tandy 2000 speaker)
-px3_t2k /va /ab /g       (grayscale palette ramp for VM-1 monochrome monitor)
+px3_t2k /va /ab /g       (grayscale palette ramp for a monochrome monitor on the Hi-Res board)
 ```
 
 * **Hardware Detection (`detect_tandy2000` in `src/video/tandy2k.s`)**: probes the Hi-Res board ID at port `0180h` (`02h` when fitted) and non-destructively confirms independent banked VRAM planes at `E000:0000` via port `01A0h` (`01h`/`02h`), with zero false positives on IBM PC/XT/AT, Tandy 1000, or Mindset.
 * **640×400 8-Color Planar Video (`src/video/tandy2k.s`)**: uses standard `*.TDY` + `FONT.VGA` assets mapped 4× horizontally × 2× vertically onto the 3-plane 32 KiB banked framebuffer at `E000:0000` (`01A0h` = `31h`/`32h`/`34h`), programming the 8-entry IRGB palette at ports `0180h..018Eh` and cleanly restoring text mode (`01A0h = 00h`) and text palette entries `pal[4..7]` on exit. Tiles are pre-expanded into 3 planar 16 KiB banks in `TILESEG` (48 KiB) so `i_plot_tile_tandy2k` switches planes only 3 times per tile.
-* **Native 80186 Timer 0 (`src/system/interrup.s`) & LFSR PRNG (`src/maingame/game.s`)**: hooks `INT 08h` directly on the 80186 PCB Timer 0 (`FF50h..FF56h`) at 4× the BIOS tick rate (chaining to `oldINT08` every 4th tick and issuing specific Timer 0 EOI `0008h` to `FF22h`), avoiding IBM PC 8253/8259/CGA ports (`20h`, `43h`, `61h`, `3D9h`) and AT `INT 16h AH=03h`.
+* **Native 80186 Timer 0 (`src/system/interrup.s`) & LFSR PRNG (`src/maingame/game.s`)**: hooks `INT 08h` and runs the 80186 PCB Timer 0 (`FF50h..FF56h`) at 145.6 Hz (2 MHz / 13736). Every other interrupt is a 72.8 Hz game tick, and `oldINT08` is called at exactly the 100 Hz that Tandy 2000 MS-DOS needs for its clock (other interrupts end with the specific Timer 0 EOI `0008h` to `FF22h`), avoiding IBM PC 8253/8259/CGA ports (`20h`, `43h`, `61h`, `3D9h`) and AT `INT 16h AH=03h`.
 * **Native 1 MHz 8253 Speaker Audio (`src/audio/soundsys.s`)**: drives 8253 Channel 0 (control port `46h` = `36h`, data port `40h`) with 1.193182 MHz → 1.000 MHz divider scaling (`(pc_div * 54925) >> 16`) and gates speaker output via enable register port `00h` (`0FDh` on / `0F1h` off, preserving bits 6–7 `TMRIN0`/`TMRIN1` so the 80186 system timer stays running).
 
 Building
