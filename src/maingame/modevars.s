@@ -96,8 +96,8 @@ set_video_mode          dw      set_video_mode_tandy2k
 restore_old_mode        dw      restore_old_mode_tandy2k
 
 converting_sys_to_vid_movsb     dw      emulate_movsb_to_tdy_on_tandy2k
-convert_tiles           dw      convert_tiles_tandy2k
-convert_screen          dw      dummy_func
+convert_tiles           dw      set_tandy2k_scene_palette
+convert_screen          dw      set_tandy2k_palette
 %else
 plot_cursor             dw      plot_cursor_cga
 plot_cursor_big         dw      plot_cursor_big_cga
@@ -1126,15 +1126,16 @@ mode_vars_tandy2k:
 .stride_tile            dw      4
 .framebuf_size          dw      16384
 .font_size              dw      305
-.tileset_size           dw      16384
-.tileseg_paragraphs     dw      0c00h   ; 48 KiB: 3 planar 16 KiB tile banks
+.tileset_size           dw      49152
+.tileseg_paragraphs     dw      0c02h   ; 48 KiB: 3 planar 16 KiB tile banks,
+                                        ; plus 17 bytes to decompress in place
 .tile_offset_shift_val  dw      2
 .tile_row_offset        dw      2560
 
 .fadestep_chunks        dw      (4000h / FADESTEPS)     ; FADESTEP chunks totaling 16 KiB TDY screen
 .lfsr_tap_bits          dw      0010000000010101B       ; optimal 2^14 tap bits are 14,5,3,1
 
-.file_exts              db      "VGATDYTDYTDY"
+.file_exts              db      "VGATDYTDYT2K"
 
 .plot_cursor            dw      plot_cursor_tandy2k
 .plot_cursor_big        dw      plot_cursor_big_tandy2k
@@ -1152,8 +1153,8 @@ mode_vars_tandy2k:
 .restore_old_mode       dw      restore_old_mode_tandy2k
 
 .converting_sys_to_vid_movsb    dw      emulate_movsb_to_tdy_on_tandy2k
-.convert_tiles          dw      convert_tiles_tandy2k
-.convert_screen         dw      dummy_func
+.convert_tiles          dw      set_tandy2k_scene_palette
+.convert_screen         dw      set_tandy2k_palette
 %endif ; !MINDSET_ONLY
 
 ;----------------------------------------

@@ -512,7 +512,19 @@ LOAD_TILES:
         mov     es,bp
         xor     di,di                   ; es:di = tileseg:0
         mov     cx,[tileset_size]
+%ifndef MINDSET_ONLY
+        ; *.T2K tiles barely compress: with 256 KiB of RAM, there may be no room for
+        ; the file beyond SCRATCHSEG, so decompress it in place, within TILESEG
+        push    word [SCRATCHSEG]
+        cmp     word [convert_tiles],set_tandy2k_scene_palette
+        jne     .not_t2k
+        mov     [SCRATCHSEG],bp
+        .not_t2k:
         call    loadfile
+        pop     word [SCRATCHSEG]
+%else
+        call    loadfile
+%endif
 
         call    [convert_tiles]         ; convert assets if necessary
 

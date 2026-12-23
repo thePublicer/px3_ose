@@ -41,6 +41,17 @@ T2K_TEXT_MODE   equ     00h             ; return CM-1 display to text mode
 tandy2k_palette_color:
         db      0, 9, 2, 7, 12, 6, 14, 15
 
+; Palettes for the dithered *.T2K tilesets 1..3 (grass, snow, desert); they must match
+; TILESETS in tools/vga2t2k.py. Text, menus and radar rely on the usual meaning of
+; each index. Also used with /g: these are the right shades on a monochrome monitor.
+tandy2k_scene_palettes:
+        db      0, 9, 2, 7, 4, 6, 14, 15        ; dark red instead of bright red
+        db      0, 9, 2, 7, 12, 11, 14, 15      ; bright cyan instead of brown
+        db      0, 9, 2, 7, 12, 6, 14, 15
+
+tandy2k_probe_name:
+        db      "TILE1.T2K",0
+
 ; 8-level grayscale ramp (/g) for a monochrome monitor on the Hi-Res board (a VM-1 on the
 ; main board only gets plane 0, without the palette):
 tandy2k_palette_gray:
@@ -143,23 +154,37 @@ detect_tandy2000:
 
 ; description:
 ;       Load the 8-entry Tandy 2000 Hi-Res palette into ports 0180h..018Eh.
-;       Respects /g (grayscale mode).
+;       Respects /g (grayscale mode). Also called before each full screen bitmap (which is
+;       TDY artwork) fades in, with ds = SCRATCHSEG.
 set_tandy2k_palette:
         push    ax,cx,dx,si
         mov     si,tandy2k_palette_color
-        cmp     byte [cmd_arg_g],1
-        jne     .load
+        cmp     byte [cs:cmd_arg_g],1
+        jne     load_tandy2k_palette
         mov     si,tandy2k_palette_gray
-.load:
+load_tandy2k_palette:                           ; cs:si = palette; ax, cx, dx, si on the stack
         mov     dx,T2K_PAL_BASE
         mov     cx,8
 .loop:
-        lodsb
+        cs lodsb
         out     dx,al
         add     dx,2
         loop    .loop
         pop     si,dx,cx,ax
         ret
+
+; description:
+;       Load the palette that belongs to the dithered *.T2K tileset just loaded. The tiles
+;       themselves need no conversion.
+set_tandy2k_scene_palette:
+        push    ax,cx,dx,si
+        mov     al,[FILENAME_TILES+4]           ; '1'..'3'
+        sub     al,'1'
+        mov     ah,0
+        shl     ax,3
+        add     ax,tandy2k_scene_palettes
+        mov     si,ax
+        jmp     load_tandy2k_palette
 
 ; description:
 ;       Initialize Tandy 2000 640x400 8-color Hi-Res graphics mode.
@@ -188,10 +213,24 @@ set_video_mode_tandy2k:
 
         call    set_tandy2k_palette
 
-        ; Load 16 KiB TILE1.TDY into SCRATCHSEG, then convert to 48 KiB planar TILESEG
+        ; Without *.T2K tilesets in the current directory, use the *.TDY ones: load 16 KiB
+        ; into SCRATCHSEG, then convert to 48 KiB planar TILESEG
+        mov     dx,tandy2k_probe_name
+        mov     ax,3d00h
+        int     21h
+        jc      .use_tdy
+        mov     bx,ax
+        mov     ah,3eh
+        int     21h
+        jmp     .done
+.use_tdy:
         mov     ax,[SCRATCHSEG]
         mov     [TILELOADSEG],ax
-
+        mov     word [tileset_size],16384
+        mov     word [convert_tiles],convert_tiles_tandy2k
+        mov     word [FILENAME_TILES+6],"TD"
+        mov     byte [FILENAME_TILES+8],"Y"
+.done:
         pop     es,di,dx,cx,bx,ax
         ret
 
