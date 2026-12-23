@@ -511,6 +511,13 @@ ssy_sound_stop:
         tcall   mindset_csp_shut_sfx            ; mute Mindset CSP Voice 4
 .pc_speaker:
 %ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        jne     .ibm_speaker
+        mov     al,0f1h                         ; Tandy 2000: speaker off (kbd+PIT1/2+FDC+TMRIN0/1 on)
+        out     00h,al
+        pop     ax
+        ret
+.ibm_speaker:
         in      al,061h                         ; gate PC Speaker off
         and     al,0fch
         out     061h,al
@@ -628,6 +635,10 @@ _ss_ti_speaker_output:
         jmp     _ss_ti_speaker_done
 
 _ss_ti_speaker_pc:
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      _ss_ti_speaker_t2k
+%endif
 
         mov     al,byte [SSY_PCSPE_ENABLE]
         or      al,al
@@ -650,6 +661,37 @@ _ss_ti_speaker_en:
         out     042h,al
         mov     al,ah
         out     042h,al
+        jmp     _ss_ti_speaker_done
+
+%ifndef MINDSET_ONLY
+_ss_ti_speaker_t2k:
+        ; Tandy 2000 speaker: 8253 Channel 0 (port 40h) clocked at 1.000 MHz,
+        ; gated via write-only enable register port 00h (bits 2 & 3; keep bits 0,4,5 = 31h).
+        mov     al,byte [SSY_PCSPE_ENABLE]
+        or      al,al
+        jne     _ss_ti_speaker_t2k_en
+
+        mov     al,0f1h                         ; speaker off (kbd + PIT1/2 + FDC + TMRIN0/1 active)
+        out     00h,al
+        jmp     _ss_ti_speaker_done
+
+_ss_ti_speaker_t2k_en:
+        ; Convert 1.193182 MHz PC divider -> 1.000 MHz Tandy 2000 divider:
+        ; t2k_div = floor(pc_div * 54925 / 65536)
+        mov     ax,word [SSY_PCSPE_PERIOD]
+        mov     dx,54925
+        mul     dx
+        mov     ax,dx
+        cmp     ax,2
+        jae     .div_ok
+        mov     ax,2
+.div_ok:
+        out     040h,al
+        mov     al,ah
+        out     040h,al
+        mov     al,0fdh                         ; speaker on (0F1h | PIT0 gate | speaker out)
+        out     00h,al
+%endif
 
 _ss_ti_speaker_done:
 
@@ -849,6 +891,14 @@ ssy_pcspe_init:
         jne     .pc_init
         tcall   ssy_mindset_csp_init            ; per-song reset (no AH=24h re-send)
 .pc_init:
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        jne     .ibm_init
+        mov     al,36h                          ; Tandy 2000 8253 Ch 0, LSB/MSB, Mode 3
+        out     046h,al
+        ret
+.ibm_init:
+%endif
         mov     al,0b6h
         out     043h,al
 
@@ -862,6 +912,14 @@ ssy_pcspe_shut:
         jne     .pc_shut
         tcall   mindset_csp_shut_sfx
 .pc_shut:
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        jne     .ibm_shut
+        mov     al,0f1h                         ; Tandy 2000: speaker off (kbd+PIT1/2+FDC+TMRIN0/1 on)
+        out     00h,al
+        ret
+.ibm_shut:
+%endif
         in      al,061h
         and     al,0FCh
         out     061h,al

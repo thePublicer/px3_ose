@@ -512,13 +512,18 @@ set_video_mode_pc1512:
 ;       video_hw [out]
 detect_video_hw:
         cmp     byte [is_mindset],1
-        jne     .check_for_vga
+        jne     .check_for_tandy2k
         mov     word [video_hw],VIDEO_HW_MINDSET | VIDEO_HW_CGA_LIKE
         jmp     .end
-        .check_for_vga:
+        .check_for_tandy2k:
 %ifdef MINDSET_ONLY
         mov     word [video_hw],0
 %else
+        cmp     byte [is_tandy2000],1
+        jne     .check_for_vga
+        mov     word [video_hw],VIDEO_HW_TANDY2K
+        jmp     .end
+        .check_for_vga:
         ; check whether it supports VGA's "read combination code"
         mov     ax,1a00h
         int     10h

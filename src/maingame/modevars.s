@@ -1079,6 +1079,62 @@ mode_vars_mindset:
 .convert_tiles          dw      dummy_func
 .convert_screen         dw      dummy_func
 
+%ifndef MINDSET_ONLY
+;----------------------------------------
+
+align   2
+mode_vars_tandy2k:
+
+.video_hw_needed        dw      VIDEO_HW_TANDY2K
+.VIDEO_SEG              dw      0e000h  ; Tandy 2000 Hi-Res banked VRAM window
+
+; colors for GUI elements (3-bit indices into 8-color Tandy 2000 palette)
+.font_bg_black          dw      0
+.font_bg_norm           dw      1
+.font_bg_norm_bright    dw      3
+.font_bg_alt            dw      4
+.font_bg_alt_bright     dw      6
+.font_bg_frame          dw      0
+.radar_color_hydro      dw      1
+.radar_color_thermal    dw      4
+.radar_color_osc        dw      2
+.radar_color_metal      dw      6
+.radar_color_marker     dw      7
+.radar_color_frame      dw      7
+
+.stride_tile            dw      4
+.framebuf_size          dw      16384
+.font_size              dw      305
+.tileset_size           dw      16384
+.tileseg_paragraphs     dw      0c00h   ; 48 KiB: 3 planar 16 KiB tile banks
+.tile_offset_shift_val  dw      2
+.tile_row_offset        dw      2560
+
+.fadestep_chunks        dw      (4000h / FADESTEPS)     ; FADESTEP chunks totaling 16 KiB TDY screen
+.lfsr_tap_bits          dw      0010000000010101B       ; optimal 2^14 tap bits are 14,5,3,1
+
+.file_exts              db      "VGATDYTDYTDY"
+
+.plot_cursor            dw      plot_cursor_tandy2k
+.plot_cursor_big        dw      plot_cursor_big_tandy2k
+.i_plot_tile            dw      i_plot_tile_tandy2k
+.plot_string            dw      plot_string_tandy2k
+.plot_string_color      dw      plot_string_color_tandy2k
+.plot8pix               dw      plot8pix_tandy2k
+.scroll_up              dw      scroll_up_tandy2k
+.clear_rect             dw      clear_rect_tandy2k
+.clear_rect_white       dw      clear_rect_white_tandy2k
+.calc_screen_offset     dw      calc_screen_offset_tandy2k
+.mode_specific_entry    dw      dummy_func
+.mode_specific_string   dw      menu_string_fixed_palette
+.set_video_mode         dw      set_video_mode_tandy2k
+.restore_old_mode       dw      restore_old_mode_tandy2k
+
+.converting_sys_to_vid_movsb    dw      emulate_movsb_to_tdy_on_tandy2k
+.convert_tiles          dw      convert_tiles_tandy2k
+.convert_screen         dw      dummy_func
+%endif ; !MINDSET_ONLY
+
 ;----------------------------------------
 
 ; description:

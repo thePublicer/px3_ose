@@ -129,6 +129,7 @@ maplist_loaded          db 0    ; has there been an attempt to load maplist.bin?
 active_track            db 0    ; the music track most recently passed to m_loadmusic
 is_mindset              db 0    ; 1 if running on a 1984 Mindset Personal Computer
 mindset_has_stereo      db 0    ; 1 if Mindset Stereo Sound Module is installed
+is_tandy2000            db 0    ; 1 if running on a Tandy 2000 with Hi-Res Graphics Board
 
 VIDEO_HW_VGA            equ     1b
 VIDEO_HW_EGA            equ     10b
@@ -141,6 +142,7 @@ VIDEO_HW_MCGA           equ     10000000b
 VIDEO_HW_EGA128         equ     100000000b
 VIDEO_HW_EGA256         equ     1000000000b
 VIDEO_HW_MINDSET        equ     10000000000b
+VIDEO_HW_TANDY2K        equ     100000000000b
 
 VIDEO_HW_CGA_OR_BETTER  equ     VIDEO_HW_CGA_LIKE | VIDEO_HW_PCJR_OR_TANDY | VIDEO_HW_TANDY | VIDEO_HW_ETGA | VIDEO_HW_EGA | VIDEO_HW_VGA
 VIDEO_HW_PCJR_OR_BETTER equ     VIDEO_HW_PCJR_OR_TANDY | VIDEO_HW_TANDY | VIDEO_HW_ETGA
@@ -154,7 +156,7 @@ VIDEOMENU               db "ab",10,"Choose Video Mode (Mindset): (/v)",13,10
                         db "b-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
                         db "$"
 %else
-VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
+VIDEOMENU               db "at",10,"Choose Video Mode: (/v)",13,10
                         db "-----------------------",13,10
                         db "a-CGA Monochrome  640x200 / 2-color",13,10
                         db "b-Hercules        640x300 / 2-color",13,10
@@ -175,6 +177,7 @@ VIDEOMENU               db "as",10,"Choose Video Mode: (/v)",13,10
                         db "q-Amstrad PC1512  640x200 / 16-color",13,10
                         db "r-Mindset         320x200 / 16-color    (doubled pixels)",13,10
                         db "s-Mindset         320x200 / 16-color    (4bpp .MND)",13,10
+                        db "t-Tandy 2000      640x400 / 8-color",13,10
                         db "$"
 %endif
 

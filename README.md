@@ -3,7 +3,7 @@ Planet X3 Open Source Edition
 
 This is the game engine of Planet X3, a real time strategy game originally written for MS-DOS compatible computers.
 
-The version contained in this source code repository is written in 8086 assembly language and supports IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad, and the **1984 Mindset Personal Computer**.
+The version contained in this source code repository is written in 8086 assembly language and supports IBM PC/XT/AT, Tandy, EGA/VGA/Hercules/Plantronics/Amstrad, the **1984 Mindset Personal Computer**, and the **1983 Tandy 2000**.
 
 See `assets/manual.txt` for the engine manual.
 
@@ -107,6 +107,21 @@ python3 tools/mindset_csp_sim.py demo_csp.bin --mono -o preview_mono.wav
 # Preview SFX index N from SOUNDS.BIN
 python3 tools/mindset_csp_sim.py SOUNDS.BIN --sfx 4 -o sfx_laser.wav
 ```
+
+1983 Tandy 2000 Port
+--------------------
+
+The universal build (`px3_ose.com`) also includes native support for the **1983 Tandy 2000** (Intel 80186 @ 8 MHz, MS-DOS 2.x, Hi-Res Graphics Board 640×400 8-color planar display, and 1.000 MHz 8253 Channel 0 speaker):
+
+```
+px3_ose /vt /ab          (640x400 / 8-color Hi-Res + native Tandy 2000 speaker)
+px3_ose /vt /ab /g       (grayscale palette ramp for VM-1 monochrome monitor)
+```
+
+* **Hardware Detection (`detect_tandy2000` in `src/video/tandy2k.s`)**: probes the Hi-Res board ID at port `0180h` (`02h` when fitted) and non-destructively confirms independent banked VRAM planes at `E000:0000` via port `01A0h` (`01h`/`02h`), with zero false positives on IBM PC/XT/AT, Tandy 1000, or Mindset.
+* **640×400 8-Color Planar Video (`src/video/tandy2k.s`)**: uses standard `*.TDY` + `FONT.VGA` assets mapped 4× horizontally × 2× vertically onto the 3-plane 32 KiB banked framebuffer at `E000:0000` (`01A0h` = `31h`/`32h`/`34h`), programming the 8-entry IRGB palette at ports `0180h..018Eh` and cleanly restoring text mode (`01A0h = 00h`) and text palette entries `pal[4..7]` on exit. Tiles are pre-expanded into 3 planar 16 KiB banks in `TILESEG` (48 KiB) so `i_plot_tile_tandy2k` switches planes only 3 times per tile.
+* **Native 80186 Timer 0 (`src/system/interrup.s`) & LFSR PRNG (`src/maingame/game.s`)**: hooks `INT 08h` directly on the 80186 PCB Timer 0 (`FF50h..FF56h`) at 4× the BIOS tick rate (chaining to `oldINT08` every 4th tick and issuing specific Timer 0 EOI `0008h` to `FF22h`), avoiding IBM PC 8253/8259/CGA ports (`20h`, `43h`, `61h`, `3D9h`) and AT `INT 16h AH=03h`.
+* **Native 1 MHz 8253 Speaker Audio (`src/audio/soundsys.s`)**: drives 8253 Channel 0 (control port `46h` = `36h`, data port `40h`) with 1.193182 MHz → 1.000 MHz divider scaling (`(pc_div * 54925) >> 16`) and gates speaker output via enable register port `00h` (`0FDh` on / `0F1h` off, preserving bits 6–7 `TMRIN0`/`TMRIN1` so the 80186 system timer stays running).
 
 Building
 --------

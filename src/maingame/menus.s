@@ -307,6 +307,10 @@ ROTATE_CGA_PALETTE:
         ; This does nothing on VGA which is why we use BIOS before this.
         cmp     byte [cs:is_mindset],1
         je      .skip_cga_port
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      .skip_cga_port
+%endif
         shl     al,4                    ; shift pal. & inten. bits into place
         mov     dx,03d9h                ; CGA color select register
         out     dx,al

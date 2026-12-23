@@ -100,6 +100,10 @@ setup_new_interrupt:
 
         cmp     byte [cs:is_mindset],1
         je      .mindset_setup
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      .tandy2k_setup
+%endif
 
         push    es
         push    bx
@@ -173,12 +177,64 @@ setup_new_interrupt:
         popf
         ret
 
+%ifndef MINDSET_ONLY
+.tandy2k_setup:
+        ; Tandy 2000: native Intel 80186 Timer 0 (PCB FF50h..FF56h, EOI FF22h).
+        ; Hook INT 08h and speed up Timer 0 Max Count A by 4x so gameInt runs at
+        ; 4x the DOS/BIOS tick rate while chaining to oldINT08 every 4th tick.
+        push    ax,bx,dx,es
+        mov     ax,3508h                ; Get Interrupt Vector 08h
+        int     21h
+        mov     word [cs:oldINT08],bx
+        mov     word [cs:oldINT08+2],es
+
+        push    ds
+        push    cs
+        pop     ds
+        mov     ax,2508h                ; Set Interrupt Vector 08h
+        mov     dx,gameInt_mindset
+        int     21h
+        pop     ds
+
+        mov     dx,MND_T0_MAXA
+        in      ax,dx
+        mov     word [cs:old_mindset_t0_max],ax
+        cmp     ax,4
+        jb      .t2k_default_rate
+        shr     ax,2                    ; exact 4x BIOS tick rate (preserves IO.SYS prescaler)
+        jmp     .t2k_program_t0
+.t2k_default_rate:
+        ; Fallback if Timer 0 was uninitialized: 2.000 MHz / 27473 = 72.80 Hz
+        mov     ax,27473
+        mov     dx,MND_T0_CTRL
+        push    ax
+        mov     ax,0e001h               ; EN | INH | INT | CONT
+        out     dx,ax
+        pop     ax
+.t2k_program_t0:
+        push    ax
+        xor     ax,ax
+        mov     dx,MND_T0_COUNT
+        out     dx,ax
+        pop     ax
+        mov     dx,MND_T0_MAXA
+        out     dx,ax
+
+        pop     es,dx,bx,ax
+        popf
+        ret
+%endif ; !MINDSET_ONLY
+
 restore_old_interrupt:
         pushf
         cli
 
         cmp     byte [cs:is_mindset],1
         je      restore_old_interrupt_mindset
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      restore_old_interrupt_mindset
+%endif
 
         ; Restore original firing rate no matter what state we're in
         mov     al,changeTickRate
@@ -311,6 +367,10 @@ maintainBIOStick:
 exitHandler:
         cmp     byte [cs:is_mindset],1
         je      .mindset_eoi
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      .mindset_eoi
+%endif
         push    ax
         mov     al,20h
         out     20h,al                  ; acknowledge hardware PIC

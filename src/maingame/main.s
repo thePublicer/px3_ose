@@ -53,7 +53,10 @@ planetx3_start:
         mov     [old_mode],al
 
         call    detect_mindset          ; detect 1984 Mindset before hooking timer
-        call    setup_new_interrupt     ; hook irq0/int8 (or int1Ch on Mindset) at 72Hz
+%ifndef MINDSET_ONLY
+        call    detect_tandy2000        ; detect Tandy 2000 before hooking timer
+%endif
+        call    setup_new_interrupt     ; hook irq0/int8 (8253 PIT or 80186 Timer 0) at 72Hz
                                         ; setup_new_interrupt must be first
         call    parse_command_line
 
@@ -243,7 +246,7 @@ ask_video:
 %ifdef MINDSET_ONLY
         cmp     bx,2                    ; highest mode number
 %else
-        cmp     bx,19                   ; highest mode number
+        cmp     bx,20                   ; highest mode number
 %endif
         jnb     ask_video
         shl     bx,1
@@ -273,6 +276,7 @@ ask_video:
                 dw      mode_vars_pc1512
                 dw      mode_vars_mindset_tdy
                 dw      mode_vars_mindset
+                dw      mode_vars_tandy2k
 %endif
 
 %include "setmode.s"                    ; video mode initialization
@@ -283,6 +287,7 @@ ask_video:
 %include "etga.s"                       ; Tandy Video II (ETGA) routines
 %include "hercules.s"                   ; Hercules Graphics Card routines
 %include "pcplus.s"                     ; Plantronics ColorPlus routines
+%include "tandy2k.s"                    ; 1983 Tandy 2000 Hi-Res graphics routines
 %endif
 %include "mindset.s"                    ; 1984 Mindset graphics routines
 %include "backgrnd.s"                   ; background AI routines

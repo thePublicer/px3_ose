@@ -634,6 +634,10 @@ CLEAR_ALL_UNIT_VARIABLES:
 RESET_KEYBOARD_REPEAT_RATE:
         cmp     byte [cs:is_mindset],1
         je      .skip
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      .skip
+%endif
         mov     ah,03
         mov     al,00
 ;        mov     bh,0                    ; lowest delay
@@ -2429,6 +2433,10 @@ RANDOM_NUMBER_GENERATOR:
         ; 16-bit result in ax.
         cmp     byte [cs:is_mindset],1
         je      .mindset_rng
+%ifndef MINDSET_ONLY
+        cmp     byte [cs:is_tandy2000],1
+        je      .mindset_rng
+%endif
         mov     al,00000110b            ; Channel 0, Latch Counter, Square Wave, Binary
         out     43h,al                  ; Tell timer about it
         in      al,40h                  ; Get LSB of timer counter
