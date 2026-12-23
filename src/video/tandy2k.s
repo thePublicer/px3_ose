@@ -41,7 +41,8 @@ T2K_TEXT_MODE   equ     00h             ; return CM-1 display to text mode
 tandy2k_palette_color:
         db      0, 9, 2, 7, 12, 6, 14, 15
 
-; 8-level grayscale ramp (/g) for monochrome VM-1 or grayscale CM-1:
+; 8-level grayscale ramp (/g) for a monochrome monitor on the Hi-Res board (a VM-1 on the
+; main board only gets plane 0, without the palette):
 tandy2k_palette_gray:
         db      0, 1, 2, 3, 6, 7, 14, 15
 
@@ -509,6 +510,9 @@ i_plot_tile_tandy2k:
 ;       si: string
 ;       di: screen pos (es = 0E000h)
 ;       cx: length
+; returns:
+;       si: end of string (the credits screen depends on it)
+;       di: next screen pos
 plot_string_tandy2k:
         push    word [cs:font_bg_color]
         mov     word [cs:font_bg_color],0
@@ -523,8 +527,11 @@ plot_string_tandy2k:
 ;       si: string
 ;       di: screen pos (es = 0E000h)
 ;       cx: length
+; returns:
+;       si: end of string
+;       di: next screen pos
 plot_string_color_tandy2k:
-        push    ax,bx,cx,dx,si,bp
+        push    ax,bx,cx,dx,bp
         mov     bp,[cs:font_bg_color]
 .char_loop:
         lodsb                           ; load ASCII character
@@ -602,7 +609,7 @@ plot_string_color_tandy2k:
         jz      .done
         jmp     .char_loop
 .done:
-        pop     bp,si,dx,cx,bx,ax
+        pop     bp,dx,cx,bx,ax
         ret
 
 ; description:
