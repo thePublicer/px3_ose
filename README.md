@@ -121,6 +121,8 @@ px3_ose /vt /ab          (Universal build: 640x400 / 8-color Hi-Res + Tandy 2000
 px3_t2k /va /ab /g       (grayscale palette ramp for a monochrome monitor on the Hi-Res board)
 ```
 
+For an explanation of how the port works, see [`docs/tandy2000.md`](docs/tandy2000.md).
+
 * **Hardware Detection (`detect_tandy2000` in `src/video/tandy2k.s`)**: probes the Hi-Res board ID at port `0180h` (`02h` when fitted) and non-destructively confirms independent banked VRAM planes at `E000:0000` via port `01A0h` (`01h`/`02h`), with zero false positives on IBM PC/XT/AT, Tandy 1000, or Mindset.
 * **640×400 8-Color Planar Video (`src/video/tandy2k.s`)**: uses the standard `SCREEN1.TDY` + `FONT.VGA` mapped 4× horizontally × 2× vertically onto the 3-plane 32 KiB banked framebuffer at `E000:0000` (`01A0h` = `31h`/`32h`/`34h`), programming the 8-entry IRGB palette at ports `0180h..018Eh` and cleanly restoring text mode (`01A0h = 00h`) and text palette entries `pal[4..7]` on exit. Tiles are 3 planar 16 KiB banks in `TILESEG` (48 KiB) so `i_plot_tile_tandy2k` switches planes only 3 times per tile.
 * **Dithered `*.T2K` Graphics (`tools/vga2t2k.py`)**: the VGA tiles and title screen, dithered to 640 dots across in 8 colors, each with its own palette. `make px3_tandy2k` converts them from `assets/tile1..3.vga` and `assets/menu.vga`. If the current directory has no `TILE1.T2K` or `MENU.T2K` (for example with the universal disk images, which do not include them), the game uses the coarser `*.TDY` tiles or title screen instead.
