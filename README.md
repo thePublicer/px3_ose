@@ -14,6 +14,8 @@ Further information, especially concerning the build process, can be found in th
 
 This fork adds native support for the **1984 Mindset Personal Computer** (Intel 80186 @ 6 MHz, MS-DOS 2.x, 256 KiB conventional RAM + 32 KiB VRAM, custom VLSI Display Processor + Graphics Coprocessor, and i8042 Custom Sound Processor + optional Stereo Sound Module), while preserving full compatibility with all existing IBM PC / DOSBox video and audio modes.
 
+For an explanation of how the port works, see [`docs/mindset.md`](docs/mindset.md).
+
 ### Quick Start on Mindset
 
 * **Stock 256 KiB Mindset with standard TDY assets (no conversion needed):**
